@@ -1,0 +1,4 @@
+interface:
+  display_name: "Academic Language Polisher"
+  short_description: "Auditable minimal-edit academic polishing."
+  default_prompt: "Use $academic-language-polisher to revise the supplied academic text and document every substantive edit."

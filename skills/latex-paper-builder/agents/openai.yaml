@@ -1,0 +1,4 @@
+interface:
+  display_name: "LaTeX Paper Builder"
+  short_description: "Reproducible editable LaTeX manuscript builds."
+  default_prompt: "Use $latex-paper-builder to adapt the supplied materials into a compiled editable LaTeX manuscript."

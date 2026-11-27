@@ -1,0 +1,4 @@
+interface:
+  display_name: "Citation Reference Manager"
+  short_description: "Evidence-aware citation and reference management."
+  default_prompt: "Use $citation-reference-manager to manage the manuscript citations and produce a verified reference result."

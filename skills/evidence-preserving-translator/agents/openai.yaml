@@ -1,0 +1,4 @@
+interface:
+  display_name: "Evidence-Preserving Translator"
+  short_description: "Bilingual, evidence-linked scientific translation."
+  default_prompt: "Use $evidence-preserving-translator to translate the supplied paper and return a bilingual, source-linked result."

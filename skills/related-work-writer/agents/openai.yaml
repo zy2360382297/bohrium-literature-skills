@@ -1,0 +1,4 @@
+interface:
+  display_name: "Related Work Writer"
+  short_description: "Evidence-grounded introductions and related work."
+  default_prompt: "Use $related-work-writer to draft an evidence-grounded introduction and related-work section from the supplied materials."

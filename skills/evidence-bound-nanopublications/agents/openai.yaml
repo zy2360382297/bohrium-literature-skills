@@ -1,0 +1,4 @@
+interface:
+  display_name: "Evidence-Bound Nanopublications"
+  short_description: "Atomic claims with exact source evidence."
+  default_prompt: "Use $evidence-bound-nanopublications to create machine-readable assertions with exact source evidence."

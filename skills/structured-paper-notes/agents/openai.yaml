@@ -1,0 +1,4 @@
+interface:
+  display_name: "Structured Paper Notes"
+  short_description: "Chapter-aligned notes with page evidence."
+  default_prompt: "Use $structured-paper-notes to turn the supplied paper into structured notes linked to source evidence."

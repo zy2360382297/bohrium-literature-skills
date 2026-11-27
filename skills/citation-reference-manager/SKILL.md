@@ -1,0 +1,80 @@
+---
+name: citation-reference-manager
+description: Insert, reorder, deduplicate, normalize, and verify academic citations while keeping manuscript markers and reference lists synchronized. Use for BibTeX or RIS cleanup, DOI/identifier checks, citation-claim alignment, GB/T 7714 or APA conversion, and detection of missing, duplicate, or fabricated references.
+---
+
+# Citation Reference Manager
+
+Make every in-text citation point to a real, correctly described reference and
+the sentence it supports.
+
+## Workflow
+
+1. Read `/input/case.json`, `/input/task.md`, manuscript, bibliography, and any
+   supporting literature. Record the requested citation style and exact output
+   fields.
+2. Extract available sources:
+
+   ```bash
+   python3 "$SKILL_ROOT/scripts/pdf_evidence.py" \
+     --case /input/case.json --task /input/task.md --out /app/work/evidence
+   ```
+
+3. Parse bibliography entries without discarding unknown fields. Use DOI or
+   another exact identifier as the strongest deduplication key; otherwise require
+   compatible title, authors, year, and venue evidence.
+4. Map each assertion/citation sentence to the source span in the cited paper or
+   supplied evidence. If the cited work itself is unavailable, distinguish
+   metadata verification from claim support.
+5. Rebuild numbering deterministically after insertion, deletion, or
+   reordering. Update all markers and maintain consistent punctuation/style.
+6. Validate identifiers and metadata with declared local tools or network when
+   available. Record "not externally verified" rather than inventing success.
+
+## Outputs
+
+Write `/app/output/result.json` with all live-contract fields and:
+
+- `revised_manuscript`
+- `references`
+- `citation_map`
+- `duplicates`
+- `metadata_checks`
+- `claim_support_checks`
+- `unresolved`
+- `sources`
+- `uncertainty`
+- `change_records`
+- `status`
+
+Also emit `manuscript.md`, `references.bib`, and
+`assertion_citation_map.json` unless the contract names other files.
+
+## Rules
+
+- Never invent DOI, authors, year, volume, pages, or title.
+- Do not merge similar titles or same-author works without evidence.
+- Do not claim a citation supports a sentence from topical similarity alone.
+- Preserve nonstandard but real entries and note missing fields.
+- Use actual source locators for manuscript claims and citation decisions.
+
+Read [references/evidence-contract.md](references/evidence-contract.md) for
+locators and partial statuses.
+
+## Exception handling
+
+- Network unavailable: perform structural and internal consistency checks, then
+  mark external verification unavailable.
+- Malformed bibliography: retain the original entry and report the parse error.
+- Ambiguous duplicate: keep entries separate and include a candidate-merge record.
+- Missing citation section: generate one only if the task explicitly requires it.
+
+## Example (illustrative only)
+
+Illustrative mapping:
+
+```json
+{"sentence_id":"s17","citation_key":"Doe2025","support":"direct","source_quote":"...","manuscript_paragraph":"p-0042","reference_status":"metadata_input_only"}
+```
+
+This example is not a formal case answer.

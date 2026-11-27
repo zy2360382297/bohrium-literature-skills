@@ -1,0 +1,105 @@
+---
+name: pdf-evidence-parser
+description: Parse scientific PDFs into page-anchored, reproducible evidence packages. Use for multi-column papers, section and caption recovery, table or formula structure, scanned-PDF OCR triage, source-backed question answering, or any task where text and structural claims must point back to a PDF page and block.
+---
+
+# PDF Evidence Parser
+
+Turn the actual PDF into a traceable evidence layer before answering. Optimize
+for complete text, correct reading order, explicit structure, and honest gaps.
+
+## Workflow
+
+1. Read `/input/case.json`, `/input/task.md`, and
+   `/input/environment/resources.yaml` when present. Record the requested
+   output fields, language, page limits, and source files.
+2. Run the bundled extractor. Replace `SKILL_ROOT` with the installed Skill
+   directory, normally `/skills/weekly-skill`.
+
+   ```bash
+   python3 "$SKILL_ROOT/scripts/pdf_evidence.py" \
+     --case /input/case.json \
+     --task /input/task.md \
+     --out /app/work/evidence
+   ```
+
+3. Inspect `evidence/document.json`, `blocks.jsonl`, `pages.jsonl`,
+   `tables.json`, `figures.json`, `formulas.json`, and `sections.json`.
+   Use the clean page files under `evidence/pages/` for quotation.
+4. If a page is scanned and has no useful text layer, retry that run with
+   `--ocr always` when Tesseract is declared by the runtime. If OCR is absent,
+   mark the page unreadable; never reconstruct it from memory.
+5. Build the parsing result from the exported evidence. Preserve text verbatim,
+   using the original page and block locator. Distinguish body text from
+   repeated headers/footers, footnotes, captions, references, formulas, tables,
+   and image regions.
+6. For two-column pages, trust the extractor's column-aware sequence, then
+   inspect doubtful blocks. Merge a paragraph across pages only when the source
+   text visibly continues; cite both pages and blocks.
+7. Save a useful partial result early. Continue improving only from actual input
+   evidence.
+
+## Required result
+
+Write `/app/output/result.json` and preserve every original
+`output_contract` field. A robust default shape is:
+
+```json
+{
+  "case_id": "actual case id",
+  "status": "success|partial|unable|failed",
+  "document_metadata": {},
+  "pages": [],
+  "sections": [],
+  "blocks": [],
+  "tables": [],
+  "figures": [],
+  "formulas": [],
+  "footnotes": [],
+  "references": [],
+  "headers_footers": [],
+  "sources": [],
+  "uncertainty": [],
+  "change_records": []
+}
+```
+
+Also write `document.md` or the task-requested structured format when useful.
+Every non-trivial item must carry `source_id`, `page`, `block_id` or bbox, and a
+short verbatim quote. For XML/JATS inputs, use `paragraph_id` rather than
+inventing a PDF page.
+
+Read [references/evidence-contract.md](references/evidence-contract.md) before
+choosing the final fields or locator format.
+
+## Exception handling
+
+- Encrypted PDF: report `failed` or `partial`, name `encrypted_pdf_requires_password`,
+  and stop without guessing.
+- No text layer: attempt declared OCR, retain the rendered page image, and mark
+  OCR confidence/limits.
+- Missing or corrupt font mapping: preserve the Unicode that is available and
+  list suspect characters or blocks for manual checking.
+- Table ambiguity or merged cells: preserve cell coordinates and raw rows; flag
+  uncertain row/column ownership instead of flattening it silently.
+- Page numbering conflict: record both the physical PDF page and visible printed
+  page number; never replace one with the other.
+
+## Example (illustrative only)
+
+Input: `{"case_id":"demo","output_contract":{"sections":"array","tables":"array"}}`.
+
+Call:
+
+```bash
+python3 scripts/pdf_evidence.py --case case.json --task task.md --out /app/work/evidence
+python3 scripts/validate_result.py --case case.json --result /app/output/result.json --skill-root .
+```
+
+An illustrative output row is:
+
+```json
+{"section":"Methods","source_id":"src-01","page":3,"block_id":"p0003-b0012","quote":"Samples were heated at 353 K for 2 h."}
+```
+
+This example is not a formal case result.

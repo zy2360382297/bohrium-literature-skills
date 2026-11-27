@@ -1,0 +1,4 @@
+interface:
+  display_name: "Methods Reproducibility Writer"
+  short_description: "Reproducible methods and experiment section writing."
+  default_prompt: "Use $methods-reproducibility-writer to write methods and experiments with traceable parameters and reproducibility checks."

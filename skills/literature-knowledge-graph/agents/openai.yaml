@@ -1,0 +1,4 @@
+interface:
+  display_name: "Literature Knowledge Graph"
+  short_description: "Evidence-bound scientific graph construction."
+  default_prompt: "Use $literature-knowledge-graph to extract, align, connect, query, and export entities and relations from the supplied papers."

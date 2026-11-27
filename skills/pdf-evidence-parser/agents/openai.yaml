@@ -1,0 +1,4 @@
+interface:
+  display_name: "Doc Evidence Parser"
+  short_description: "Page-anchored scientific PDF evidence extraction."
+  default_prompt: "Use $pdf-evidence-parser to parse the supplied scientific PDF into a page-anchored evidence package and produce the required structured result."
