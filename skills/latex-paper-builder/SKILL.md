@@ -1,6 +1,6 @@
 ---
 name: latex-paper-builder
-description: Adapt source materials into an editable LaTeX manuscript, compile it, debug errors, and verify references, layout, and reproducibility. Use for LaTeX template migration, formulas, tables, citations, BibTeX, multi-pass builds, log diagnosis, PDF preview generation, or delivery of compilable source.
+description: Use when scientific material must be delivered as editable, compilable LaTeX, especially for template migration, equations, tables, bibliographies, multi-pass builds, log diagnosis, rendering verification, or reproducible source and PDF delivery.
 ---
 
 # LaTeX Paper Builder
@@ -64,6 +64,19 @@ source and partial-result rules.
 - Keep a source-to-claim map for substantive rewritten content.
 - Check undefined references/citations and overfull boxes.
 - Do not overwrite a user template without preserving a copy in the work area.
+
+## Exception handling
+
+- Missing LaTeX engine: preserve source and attempt another declared engine; if
+  none exists, return `failed` with the missing executable named.
+- Missing package or font: quote the first package/font error from the log and
+  leave an explicit installation or fallback instruction.
+- Missing template asset: stop adapting the body until the required asset or a
+  documented safe substitute is available.
+- Unresolved citation/reference: retain the source marker, report the undefined
+  key, and do not insert a fabricated bibliography entry.
+- Compilation timeout or overfull box: keep the generated source, return a
+  partial result, and identify the file, line, and root error from the log.
 
 ## Example (illustrative only)
 

@@ -1,6 +1,6 @@
 ---
 name: methods-reproducibility-writer
-description: Draft methods and experiments sections from source materials, logs, configurations, and code, with parameter provenance and a runnable reproducibility checklist. Use for experiment descriptions, protocol reconstruction, parameter tables, dataset splits, baselines, seeds, environments, commands, limitations, and missing-detail audits.
+description: Use when writing methods or experiments from papers, protocols, logs, configs, code, or run records, especially when parameters, datasets, baselines, seeds, environments, commands, limitations, missing details, and source provenance must be reproducible.
 ---
 
 # Methods Reproducibility Writer

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate a Skill result against the live case contract and safety limits."""
+"""Validate a Skill result against its live contract, evidence, and safety limits."""
 
 from __future__ import annotations
 
@@ -11,7 +11,114 @@ from pathlib import Path
 from typing import Any
 
 
-SECRET_RE = re.compile(r"\basp_[A-Za-z0-9]{12,}\b")
+SECRET_RE = re.compile(
+    r"\b(?:asp_[A-Za-z0-9]{12,}|gh[pousr]_[A-Za-z0-9_]{20,}|"
+    r"github_pat_[A-Za-z0-9_]{20,})\b"
+)
+NUMBER_RE = re.compile(r"(?<![\w.])[-+]?\d+(?:\.\d+)?(?![\w.])")
+CITATION_RE = re.compile(r"\[[0-9,;\-\s]+\]|\\cite\w*\{[^}]+\}")
+LOCATOR_KEYS = {
+    "source_id",
+    "source_ids",
+    "source",
+    "page",
+    "paragraph_id",
+    "locator",
+    "evidence",
+    "evidence_map",
+    "provenance",
+}
+
+PROFILE_FIELDS = {
+    "parsing": [
+        "document_metadata",
+        "sections",
+        "tables",
+        "figures",
+        "formulas",
+        "references",
+        "sources",
+        "uncertainty",
+    ],
+    "translation": [
+        "translations",
+        "glossary",
+        "quality_checks",
+        "sources",
+        "uncertainty",
+    ],
+    "notes": [
+        "paper_card",
+        "section_notes",
+        "knowledge_notes",
+        "evidence_map",
+        "uncertainty",
+    ],
+    "nanopublication": [
+        "nanopublications",
+        "sources",
+        "uncertainty",
+    ],
+    "graph": [
+        "nodes",
+        "edges",
+        "queries",
+        "alias_decisions",
+        "conflicts",
+        "sources",
+        "uncertainty",
+    ],
+    "polish": [
+        "revised_text",
+        "edit_log",
+        "protected_content_checks",
+        "terminology",
+        "uncertainty",
+    ],
+    "citation": [
+        "references",
+        "citation_map",
+        "duplicates",
+        "metadata_checks",
+        "claim_support_checks",
+        "uncertainty",
+    ],
+    "related": [
+        "comparison_matrix",
+        "research_gap",
+        "contributions",
+        "claim_evidence_map",
+        "uncertainty",
+    ],
+    "methods": [
+        "parameter_table",
+        "reproducibility_checklist",
+        "missing_information",
+        "limitations",
+        "uncertainty",
+    ],
+    "latex": [
+        "source_files",
+        "compiled_pdf",
+        "build_commands",
+        "source_map",
+        "uncertainty",
+    ],
+    "generic": [],
+}
+
+EVIDENCE_CONTAINERS = {
+    "parsing": {"claims", "sections", "tables", "figures", "formulas", "footnotes", "references"},
+    "translation": {"translations"},
+    "notes": {"section_notes", "knowledge_notes", "evidence_map"},
+    "nanopublication": {"nanopublications"},
+    "graph": {"nodes", "edges", "queries"},
+    "polish": {"edit_log"},
+    "citation": {"references", "citation_map", "claim_support_checks"},
+    "related": {"comparison_matrix", "contributions", "claim_evidence_map"},
+    "methods": {"parameter_table", "baselines", "reproducibility_checklist", "limitations"},
+    "latex": {"source_map"},
+}
 
 
 def load_json(path: Path) -> Any:
@@ -92,11 +199,106 @@ def find_forbidden_strings(value: Any, path: str = "$") -> list[str]:
     return findings
 
 
+def has_locator(item: Any) -> bool:
+    if not isinstance(item, dict):
+        return False
+    has_source = any(
+        item.get(key) not in (None, "", [], {})
+        for key in ("source_id", "source_ids")
+    )
+    has_position = any(
+        item.get(key) not in (None, "", [], {})
+        for key in ("page", "paragraph_id", "locator")
+    )
+    if has_source and has_position:
+        return True
+    for key in ("evidence", "evidence_map", "provenance"):
+        nested = item.get(key)
+        if isinstance(nested, list) and any(has_locator(entry) for entry in nested):
+            return True
+        if isinstance(nested, dict) and has_locator(nested):
+            return True
+    return False
+
+
+def multiset(pattern: re.Pattern[str], text: str) -> list[str]:
+    return sorted(value.replace(" ", "") for value in pattern.findall(text))
+
+
+def validate_translation_rows(rows: Any, errors: list[str]) -> None:
+    if not isinstance(rows, list) or not rows:
+        errors.append("translation_rows_missing_or_empty")
+        return
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            errors.append(f"translation_row_not_object:{index}")
+            continue
+        source = str(row.get("source_text", row.get("source", "")))
+        target = str(row.get("translation", row.get("target", "")))
+        if not source or not target:
+            errors.append(f"translation_row_incomplete:{index}")
+            continue
+        if multiset(NUMBER_RE, source) != multiset(NUMBER_RE, target):
+            errors.append(f"numeric_token_mismatch:{index}")
+        if multiset(CITATION_RE, source) != multiset(CITATION_RE, target):
+            errors.append(f"citation_token_mismatch:{index}")
+
+
+def validate_profile(profile: str, result: dict[str, Any], errors: list[str], warnings: list[str]) -> None:
+    for field in PROFILE_FIELDS[profile]:
+        if field not in result:
+            warnings.append(f"recommended_field_missing:{field}")
+
+    for field in EVIDENCE_CONTAINERS.get(profile, set()):
+        value = result.get(field)
+        if value is None:
+            continue
+        items = value if isinstance(value, list) else [value]
+        unsourced = [
+            f"{field}[{index}]"
+            for index, item in enumerate(items)
+            if isinstance(item, dict) and not has_locator(item)
+        ]
+        if unsourced:
+            errors.append("unsourced_evidence_missing:" + ",".join(unsourced))
+
+    if profile == "translation":
+        validate_translation_rows(result.get("translations"), errors)
+    elif profile == "graph":
+        queries = result.get("queries")
+        if not isinstance(queries, list) or len(queries) < 3:
+            errors.append("graph_query_count_below_3")
+        edges = result.get("edges")
+        if isinstance(edges, list):
+            node_ids = {
+                node.get("node_id") or node.get("id")
+                for node in result.get("nodes", [])
+                if isinstance(node, dict)
+            }
+            for index, edge in enumerate(edges):
+                if not isinstance(edge, dict):
+                    errors.append(f"graph_edge_not_object:{index}")
+                    continue
+                if edge.get("source") not in node_ids or edge.get("target") not in node_ids:
+                    errors.append(f"graph_dangling_edge:{index}")
+    elif profile == "latex" and result.get("status") == "success":
+        pdf = result.get("compiled_pdf")
+        if not pdf:
+            errors.append("latex_success_requires_compiled_pdf")
+    elif profile == "citation":
+        map_rows = result.get("citation_map")
+        if isinstance(map_rows, list):
+            for index, row in enumerate(map_rows):
+                if isinstance(row, dict) and not row.get("support"):
+                    warnings.append(f"citation_support_unclassified:{index}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", default="/input/case.json")
     parser.add_argument("--result", default="/app/output/result.json")
     parser.add_argument("--skill-root", default=".")
+    parser.add_argument("--profile", choices=sorted(PROFILE_FIELDS), default="generic")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
@@ -131,14 +333,13 @@ def main() -> int:
 
     expected_case_id = ""
     if isinstance(case_data, dict):
+        nested_case = case_data.get("case", {})
         expected_case_id = str(
             case_data.get("case_id")
             or case_data.get("caseId")
             or case_data.get("lesson_id")
             or case_data.get("id")
-            or case_data.get("case", {}).get("id", "")
-            if isinstance(case_data.get("case", {}), dict)
-            else ""
+            or (nested_case.get("id", "") if isinstance(nested_case, dict) else "")
         )
     if expected_case_id and str(result_data.get("case_id", "")) != expected_case_id:
         errors.append(
@@ -152,6 +353,8 @@ def main() -> int:
         errors.append("sources_must_be_a_list")
     if "uncertainty" not in result_data:
         errors.append("missing_uncertainty")
+    elif not isinstance(result_data.get("uncertainty"), list):
+        errors.append("uncertainty_must_be_a_list")
     if "change_records" not in result_data:
         warnings.append("missing_change_records")
 
@@ -165,11 +368,15 @@ def main() -> int:
     if forbidden:
         errors.append("credential_like_value_in_result:" + ",".join(forbidden))
 
+    validate_profile(args.profile, result_data, errors, warnings)
+
     if skill_root.exists():
         text_files = [
             path
             for path in skill_root.rglob("*")
-            if path.is_file() and path.suffix.lower() in {".md", ".txt", ".py", ".yaml", ".yml", ".json", ".csv"}
+            if path.is_file()
+            and path.suffix.lower()
+            in {".md", ".txt", ".py", ".yaml", ".yml", ".json", ".csv"}
         ]
         total = sum(path.stat().st_size for path in text_files)
         oversized = [str(path) for path in text_files if path.stat().st_size > 500_000]
@@ -185,6 +392,7 @@ def main() -> int:
 
     report = {
         "status": "passed" if not errors else "failed",
+        "profile": args.profile,
         "errors": errors,
         "warnings": warnings,
         "expected_contract_fields": fields,
@@ -193,7 +401,7 @@ def main() -> int:
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
-        print(f"validation={report['status']}")
+        print(f"validation={report['status']} profile={args.profile}")
         for error in errors:
             print(f"ERROR {error}")
         for warning in warnings:

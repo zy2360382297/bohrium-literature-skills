@@ -1,6 +1,6 @@
 ---
 name: pdf-evidence-parser
-description: Parse scientific PDFs into page-anchored, reproducible evidence packages. Use for multi-column papers, section and caption recovery, table or formula structure, scanned-PDF OCR triage, source-backed question answering, or any task where text and structural claims must point back to a PDF page and block.
+description: Use when a scientific PDF, OCR text, or paper corpus must be parsed into page-anchored structure, especially for multi-column reading order, complex tables, section hierarchy, formulas, captions, footnotes, references, or uncertain scanned pages.
 ---
 
 # PDF Evidence Parser
@@ -92,8 +92,8 @@ Input: `{"case_id":"demo","output_contract":{"sections":"array","tables":"array"
 Call:
 
 ```bash
-python3 scripts/pdf_evidence.py --case case.json --task task.md --out /app/work/evidence
-python3 scripts/validate_result.py --case case.json --result /app/output/result.json --skill-root .
+python3 "$SKILL_ROOT/scripts/pdf_evidence.py" --case case.json --task task.md --out /app/work/evidence
+python3 "$SKILL_ROOT/scripts/validate_result.py" --case case.json --result /app/output/result.json --skill-root "$SKILL_ROOT" --profile parsing
 ```
 
 An illustrative output row is:

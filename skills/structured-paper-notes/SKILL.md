@@ -1,6 +1,6 @@
 ---
 name: structured-paper-notes
-description: Create chapter-aligned scientific paper cards and reusable notes from real papers, with evidence at every key claim. Use for structured summaries, section notes, research-question/method/finding extraction, paper comparisons, searchable knowledge notes, or evidence-linked reading reports.
+description: Use when turning scientific papers into summaries, paper cards, section notes, comparison records, or searchable knowledge notes, especially when claims, findings, limitations, and terminology must remain aligned with the paper's own chapters and source locations.
 ---
 
 # Structured Paper Notes

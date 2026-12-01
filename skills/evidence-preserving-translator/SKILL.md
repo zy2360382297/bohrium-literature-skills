@@ -1,6 +1,6 @@
 ---
 name: evidence-preserving-translator
-description: Translate scientific papers into complete bilingual, paragraph-aligned output with locked terminology and source evidence. Use when translating titles, abstracts, body sections, captions, formulas, references, or long multi-page papers while preserving numbers, units, citations, negation, qualifications, and original locators.
+description: Use when translating scientific papers or manuscript sections into another language, especially when terminology, paragraph alignment, citations, formulas, numbers, units, negation, qualifications, captions, or source locators must remain verifiable in bilingual output.
 ---
 
 # Evidence-Preserving Translator
@@ -78,8 +78,8 @@ Before completion:
 Input contract: `{"paragraphs":"array","glossary":"array"}`.
 
 ```bash
-python3 scripts/pdf_evidence.py --case case.json --task task.md --out /app/work/evidence
-python3 scripts/validate_result.py --case case.json --result /app/output/result.json --skill-root .
+python3 "$SKILL_ROOT/scripts/pdf_evidence.py" --case case.json --task task.md --out /app/work/evidence
+python3 "$SKILL_ROOT/scripts/validate_result.py" --case case.json --result /app/output/result.json --skill-root "$SKILL_ROOT" --profile translation
 ```
 
 Illustrative bilingual row:

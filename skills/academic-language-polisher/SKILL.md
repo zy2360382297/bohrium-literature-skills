@@ -1,6 +1,6 @@
 ---
 name: academic-language-polisher
-description: Polish academic prose through auditable minimal edits while preserving meaning, evidence, qualifications, citations, numbers, and units. Use for grammar correction, journal-style revision, terminology consistency, translationese reduction, register adjustment, or manuscript proofreading with a complete edit log.
+description: Use when academic prose needs grammar, register, terminology, translationese, or journal-style polishing, especially when the revision must preserve meaning, qualifications, numbers, units, citations, figure references, and a complete auditable edit ledger.
 ---
 
 # Academic Language Polisher

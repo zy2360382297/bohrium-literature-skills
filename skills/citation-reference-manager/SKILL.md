@@ -1,6 +1,6 @@
 ---
 name: citation-reference-manager
-description: Insert, reorder, deduplicate, normalize, and verify academic citations while keeping manuscript markers and reference lists synchronized. Use for BibTeX or RIS cleanup, DOI/identifier checks, citation-claim alignment, GB/T 7714 or APA conversion, and detection of missing, duplicate, or fabricated references.
+description: Use when citations or reference lists must be inserted, reordered, deduplicated, converted, audited, or synchronized, especially for BibTeX/RIS cleanup, DOI checks, GB/T 7714 or APA formatting, missing references, duplicate records, or claim-support verification.
 ---
 
 # Citation Reference Manager
@@ -23,12 +23,24 @@ the sentence it supports.
 3. Parse bibliography entries without discarding unknown fields. Use DOI or
    another exact identifier as the strongest deduplication key; otherwise require
    compatible title, authors, year, and venue evidence.
-4. Map each assertion/citation sentence to the source span in the cited paper or
+4. Run the bundled local auditor against every manuscript and bibliography file
+   identified by the case:
+
+   ```bash
+   python3 "$SKILL_ROOT/scripts/audit_citations.py" \
+     --manuscript /app/work/manuscript.md \
+     --bib /app/work/references.bib \
+     --out /app/work/citation-audit.json
+   ```
+
+   Treat missing keys, duplicate candidates, and citation contexts as review
+   inputs. The local auditor does not claim external metadata verification.
+5. Map each assertion/citation sentence to the source span in the cited paper or
    supplied evidence. If the cited work itself is unavailable, distinguish
    metadata verification from claim support.
-5. Rebuild numbering deterministically after insertion, deletion, or
+6. Rebuild numbering deterministically after insertion, deletion, or
    reordering. Update all markers and maintain consistent punctuation/style.
-6. Validate identifiers and metadata with declared local tools or network when
+7. Validate identifiers and metadata with declared local tools or network when
    available. Record "not externally verified" rather than inventing success.
 
 ## Outputs
@@ -41,6 +53,7 @@ Write `/app/output/result.json` with all live-contract fields and:
 - `duplicates`
 - `metadata_checks`
 - `claim_support_checks`
+- `citation_audit` from `citation-audit.json`
 - `unresolved`
 - `sources`
 - `uncertainty`

@@ -1,6 +1,6 @@
 ---
 name: related-work-writer
-description: Draft evidence-grounded academic introductions and related-work sections with grouped comparisons, explicit research gaps, and traceable contributions. Use for literature positioning, background synthesis, related-work matrices, gap analysis, citation coverage, or contribution statements grounded in supplied papers and results.
+description: Use when drafting an introduction or related-work section from supplied literature, especially when papers must be grouped and compared, research gaps derived from evidence, contributions mapped to results, and all factual claims tied to citations or source locations.
 ---
 
 # Related Work Writer

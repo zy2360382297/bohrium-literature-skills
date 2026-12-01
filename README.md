@@ -33,3 +33,33 @@ content is reported as `partial` or `unable`, never filled by assumption.
 
 Dependencies, result fields, error handling, and minimal examples are documented
 inside each `SKILL.md` and its `references/evidence-contract.md`.
+
+## Quality upgrades in this revision
+
+- Trigger descriptions are separated from workflow summaries for reliable Skill
+  discovery.
+- The PDF extractor preserves block coordinates, detects likely two-column
+  layout, removes repeated page-edge text, exposes cross-page continuation
+  candidates, and segments References/Bibliography entries.
+- Encrypted PDFs, missing text layers, OCR fallback, tables, formulas, captions,
+  image regions, and unreadable pages have explicit status handling.
+- The checker requires both source identity and a page/paragraph locator for
+  evidence-bearing items. Translation rows additionally compare numeric and
+  citation tokens.
+- The citation Skill includes a local BibTeX/manuscript consistency auditor.
+- The graph Skill includes an executable deterministic query runner for node,
+  edge, neighbor, and path queries.
+- The LaTeX Skill records compiler commands, exit codes, the first root error,
+  and a real first-page preview when rendering is available.
+
+The regression suite covers multi-column recovery, cross-page continuation,
+encrypted PDFs, reference extraction, evidence enforcement, translation token
+preservation, citation-key auditing, and graph queries.
+
+## Runtime dependencies
+
+Python 3.10+ is required. PyMuPDF 1.23+ is preferred; pypdf 3+ and Poppler
+`pdftotext` are fallbacks. Tesseract is optional and used only for pages without
+a usable text layer. LaTeX tools are task-specific and declared by the evaluation
+runtime. The Skills report missing capabilities instead of installing packages or
+inventing outputs.

@@ -1073,6 +1073,115 @@ def source_title(block_rows: list[dict[str, Any]], fallback: str) -> str:
     return fallback
 
 
+def find_cross_page_continuations(
+    block_rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return likely paragraph continuations across physical PDF pages."""
+    by_page: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for row in block_rows:
+        page = row.get("page")
+        if isinstance(page, int) and row.get("text"):
+            by_page[page].append(row)
+    for page in by_page:
+        by_page[page].sort(key=lambda row: row.get("order", 0))
+
+    excluded = {"margin", "caption", "footnote", "ocr_text"}
+    results: list[dict[str, Any]] = []
+    for page in sorted(by_page):
+        following = by_page.get(page + 1, [])
+        previous_rows = [
+            row
+            for row in by_page[page]
+            if row.get("kind") not in excluded and len(row.get("text", "")) >= 12
+        ]
+        next_rows = [
+            row for row in following if row.get("kind") not in excluded
+        ]
+        if not previous_rows or not next_rows:
+            continue
+        previous = previous_rows[-1]
+        following_block = next_rows[0]
+        previous_text = previous.get("text", "").rstrip()
+        next_text = following_block.get("text", "").lstrip()
+        if len(previous_text) < 12 or not next_text:
+            continue
+        terminal = previous_text[-1:]
+        continuation_start = bool(re.match(r"[a-z,;:)\]]", next_text[:1]))
+        if terminal in ".!?。！？；;" or not continuation_start:
+            continue
+        results.append(
+            {
+                "from_source_id": previous.get("source_id"),
+                "from_page": page,
+                "from_block_id": previous.get("block_id"),
+                "from_text_tail": previous_text[-160:],
+                "to_source_id": following_block.get("source_id"),
+                "to_page": page + 1,
+                "to_block_id": following_block.get("block_id"),
+                "to_text_head": next_text[:160],
+                "confidence": "high" if next_text[:1].islower() else "medium",
+                "reason": "previous_block_lacks_terminal_punctuation_and_next_block_continues_lowercase_or_punctuation",
+                "recommended_action": "join only after visual confirmation; retain both page and block locators",
+            }
+        )
+    return results
+
+
+def extract_reference_entries(
+    block_rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Segment blocks after a References/Bibliography heading without invention."""
+    ordered = sorted(block_rows, key=lambda row: row.get("order", 0))
+    heading_index = None
+    for index, row in enumerate(ordered):
+        plain = re.sub(r"^\s*(?:\d+(?:\.\d+)*|#+)[.)]?\s*", "", row.get("text", ""))
+        plain = re.sub(r"[^A-Za-z\u4e00-\u9fff ]+", " ", plain).strip().lower()
+        if plain in {
+            "references",
+            "bibliography",
+            "works cited",
+            "literature cited",
+            "参考文献",
+            "参考资料",
+            "引用文献",
+        }:
+            heading_index = index
+            break
+    if heading_index is None:
+        return []
+
+    entries: list[dict[str, Any]] = []
+    for row in ordered[heading_index + 1 :]:
+        if row.get("kind") == "margin":
+            continue
+        if row.get("kind") == "heading":
+            break
+        text = row.get("text", "").strip()
+        if not text:
+            continue
+        parts = [
+            norm_space(part)
+            for part in re.split(
+                r"(?=(?:\[\d+\]|\(\d+\)|\b\d{1,3}\.\s+[A-Z\u4e00-\u9fff]))",
+                text,
+            )
+            if norm_space(part)
+        ]
+        for part_index, part in enumerate(parts, start=1):
+            entries.append(
+                {
+                    "reference_id": f"{row.get('source_id')}-r{len(entries) + 1:04d}",
+                    "source_id": row.get("source_id"),
+                    "page": row.get("page"),
+                    "paragraph_id": row.get("paragraph_id"),
+                    "block_id": row.get("block_id"),
+                    "part": part_index,
+                    "text": part,
+                }
+            )
+    return entries
+
+
 def build_contract_skeleton(case_data: Any, case_id: str, docs: list[dict[str, Any]]) -> dict[str, Any]:
     contract = find_contract(case_data)
     names = contract_top_level_names(contract)
@@ -1159,6 +1268,11 @@ def main() -> int:
         else:
             doc = extract_textual(path, source_id)
         block_rows = doc.pop("_block_rows", [])
+        doc["continuations"] = find_cross_page_continuations(block_rows)
+        doc["references"] = extract_reference_entries(block_rows)
+        doc["footnotes"] = [
+            row for row in block_rows if row.get("kind") == "footnote"
+        ]
         doc["title_guess"] = source_title(block_rows, path.stem)
         docs.append(doc)
         all_blocks.extend(block_rows)

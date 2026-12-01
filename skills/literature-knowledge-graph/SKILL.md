@@ -1,6 +1,6 @@
 ---
 name: literature-knowledge-graph
-description: Build evidence-bound scientific knowledge graphs from papers, JATS/XML, JSON corpora, or mixed literature inputs. Use for entity and relation extraction, alias resolution across papers, provenance binding, graph export, query execution, conflict tracking, or incremental corpus updates.
+description: Use when building or querying a scientific knowledge graph from papers, JATS/XML, JSON corpora, or mixed literature, especially for evidence-bound entities, directed relations, cross-paper alias decisions, conflicts, provenance, and executable graph queries.
 ---
 
 # Literature Knowledge Graph
@@ -35,6 +35,19 @@ identity and experimental scope separate across papers.
 7. Export a graph and execute at least three task-relevant queries. Query results
    must include supporting node/edge ids and evidence; impossible or unsupported
    queries return an explicit empty/unknown answer.
+
+   Run the bundled deterministic query engine on the exported graph:
+
+   ```bash
+   python3 "$SKILL_ROOT/scripts/query_graph.py" \
+     --graph /app/work/graph.json \
+     --queries /app/work/queries.json \
+     --out /app/work/query-results.json
+   ```
+
+   Copy the executed `query-results.json` into the result's `queries` field and
+   retain the query specification and evidence. Do not report an unsupported
+   query as a successful fact.
 
 ## Outputs
 

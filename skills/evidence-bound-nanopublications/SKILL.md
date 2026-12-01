@@ -1,6 +1,6 @@
 ---
 name: evidence-bound-nanopublications
-description: Decompose scientific claims into atomic, machine-readable assertions with minimal evidence, provenance, and validity conditions. Use for nanopublication generation, claim validation, evidence binding, scientific fact tuples, traceable JSON/JSON-LD export, or quality checks on unsupported assertions.
+description: Use when converting scientific conclusions into atomic assertions, nanopublications, fact tuples, or machine-readable claims, especially when each assertion needs minimal evidence, provenance, validity conditions, uncertainty, and a verifiable source locator.
 ---
 
 # Evidence-Bound Nanopublications

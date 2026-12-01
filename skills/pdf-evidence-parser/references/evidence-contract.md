@@ -71,12 +71,34 @@ State the exact missing input or tool; do not silently fill it.
 Run:
 
 ```bash
-python3 scripts/validate_result.py \
+python3 "$SKILL_ROOT/scripts/validate_result.py" \
   --case /input/case.json \
   --result /app/output/result.json \
-  --skill-root .
+  --skill-root "$SKILL_ROOT" \
+  --profile PROFILE
 ```
+
+Use the profile matching the loaded Skill:
+
+| Skill | `--profile` |
+|---|---|
+| `pdf-evidence-parser` | `parsing` |
+| `evidence-preserving-translator` | `translation` |
+| `structured-paper-notes` | `notes` |
+| `evidence-bound-nanopublications` | `nanopublication` |
+| `literature-knowledge-graph` | `graph` |
+| `academic-language-polisher` | `polish` |
+| `citation-reference-manager` | `citation` |
+| `related-work-writer` | `related` |
+| `methods-reproducibility-writer` | `methods` |
+| `latex-paper-builder` | `latex` |
 
 Fix every `ERROR`. Inspect `WARN` entries and either resolve them or record the
 limitation in `uncertainty`. Confirm that no credential, bearer token, signed
 URL, or private path appears in final artifacts.
+
+Evidence-bearing arrays are checked mechanically. A substantive item without
+`source_id` plus `page`, `paragraph_id`, `locator`, or nested `evidence` fails.
+Translation rows also compare numeric, unit-adjacent, and citation tokens
+between source and target. Graph results require at least three executed query
+records and non-dangling edge endpoints.
