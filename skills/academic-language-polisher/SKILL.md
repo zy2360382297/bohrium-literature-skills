@@ -15,7 +15,7 @@ alteration as a reviewable edit.
 2. Extract the actual manuscript or supporting evidence:
 
    ```bash
-   python3 "$SKILL_ROOT/scripts/pdf_evidence.py" \
+   python3 /skills/weekly-skill/scripts/pdf_evidence.py \
      --case /input/case.json --task /input/task.md --out /app/work/evidence
    ```
 
@@ -64,6 +64,26 @@ when a requested edit cannot be made safely.
 
 Read [references/evidence-contract.md](references/evidence-contract.md) for
 result and provenance rules.
+
+## Completion contract
+
+- Start `/app/output/result.json` from the extractor's
+  `result-skeleton.json` and preserve every live-contract field.
+- Respect the 64-request, 900-second, 16K-response budget. Save bounded
+  paragraph batches and a compact edit ledger instead of reprocessing the whole
+  manuscript in every response.
+- Deliver the complete revised manuscript plus a sentence-level edit ledger.
+- Run the validator with the live case and result paths, then resolve every
+  reported error:
+
+  ```bash
+  python3 /skills/weekly-skill/scripts/validate_result.py \
+    --case /input/case.json \
+    --result /app/output/result.json \
+    --skill-root /skills/weekly-skill \
+    --profile polish \
+    --report /app/output/validation.json
+  ```
 
 ## Example (illustrative only)
 

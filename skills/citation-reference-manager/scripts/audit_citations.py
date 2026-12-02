@@ -121,6 +121,115 @@ def parse_bibtex(text: str) -> list[dict]:
     return entries
 
 
+def parse_ris(text: str) -> list[dict]:
+    entries: list[dict] = []
+    current: dict[str, list[str]] = {}
+    for raw_line in text.splitlines():
+        match = re.match(r"^([A-Z0-9]{2})\s{1,2}-\s?(.*)$", raw_line.strip())
+        if not match:
+            continue
+        tag, value = match.group(1), match.group(2).strip()
+        if tag == "TY":
+            current = {"TY": [value]}
+        elif tag == "ER":
+            if current:
+                entries.append(ris_record(current))
+            current = {}
+        elif current:
+            current.setdefault(tag, []).append(value)
+    if current:
+        entries.append(ris_record(current))
+    return entries
+
+
+def ris_record(raw: dict[str, list[str]]) -> dict:
+    fields = {
+        "title": (raw.get("TI") or raw.get("T1") or [""])[0],
+        "authors": raw.get("AU", []) or raw.get("A1", []),
+        "year": (raw.get("PY") or raw.get("Y1") or [""])[0][:4],
+        "journal": (raw.get("JO") or raw.get("JF") or raw.get("T2") or [""])[0],
+        "doi": (raw.get("DO") or [""])[0],
+        "volume": (raw.get("VL") or [""])[0],
+        "issue": (raw.get("IS") or [""])[0],
+        "start_page": (raw.get("SP") or [""])[0],
+        "end_page": (raw.get("EP") or [""])[0],
+        "url": (raw.get("UR") or [""])[0],
+    }
+    identifier = fields["doi"] or f"{fields['title']}|{fields['year']}"
+    key = (raw.get("ID") or [""])[0] or "ris-" + hashlib.sha1(
+        identifier.encode("utf-8")
+    ).hexdigest()[:12]
+    return {
+        "key": key,
+        "type": (raw.get("TY") or ["GEN"])[0].lower(),
+        "fields": {name: value for name, value in fields.items() if value not in ("", [])},
+        "metadata_status": "local_record_only",
+    }
+
+
+def parse_csl_json(text: str) -> list[dict]:
+    try:
+        payload = json.loads(text)
+    except Exception:
+        return []
+    values = payload if isinstance(payload, list) else [payload]
+    entries: list[dict] = []
+    for index, value in enumerate(values, start=1):
+        if not isinstance(value, dict):
+            continue
+        authors = value.get("author") or []
+        author_names = []
+        if isinstance(authors, list):
+            for author in authors:
+                if isinstance(author, dict):
+                    author_names.append(
+                        " ".join(
+                            part for part in (author.get("family"), author.get("given")) if part
+                        )
+                    )
+                elif isinstance(author, str):
+                    author_names.append(author)
+        issued = value.get("issued") or {}
+        date_parts = issued.get("date-parts") if isinstance(issued, dict) else None
+        year = ""
+        if isinstance(date_parts, list) and date_parts and date_parts[0]:
+            year = str(date_parts[0][0])
+        title = value.get("title") or ""
+        doi = value.get("DOI") or value.get("doi") or ""
+        key = value.get("id") or "csl-" + hashlib.sha1(
+            (doi or f"{title}|{year}").encode("utf-8")
+        ).hexdigest()[:12]
+        container = value.get("container-title") or value.get("publisher") or ""
+        entries.append(
+            {
+                "key": str(key),
+                "type": str(value.get("type") or "article").lower(),
+                "fields": {
+                    "title": title,
+                    "authors": author_names,
+                    "year": year,
+                    "journal": container,
+                    "doi": doi,
+                    "url": value.get("URL") or value.get("url") or "",
+                },
+                "metadata_status": "local_record_only",
+            }
+        )
+    return entries
+
+
+def parse_reference_file(path: Path) -> list[dict]:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    suffix = path.suffix.lower()
+    if suffix == ".ris":
+        return parse_ris(text)
+    if suffix in {".json", ".csl"}:
+        parsed = parse_csl_json(text)
+        if parsed:
+            return parsed
+    return parse_bibtex(text)
+
+
 def normalized_title(value: str) -> str:
     return re.sub(r"[^a-z0-9\u4e00-\u9fff]+", " ", value.lower()).strip()
 
@@ -148,6 +257,11 @@ def main() -> int:
     parser.add_argument("--manuscript", action="append", required=True)
     parser.add_argument("--bib", action="append", default=[])
     parser.add_argument("--out", required=True)
+    parser.add_argument(
+        "--fail-on-missing",
+        action="store_true",
+        help="Return nonzero when a declared input file is missing.",
+    )
     args = parser.parse_args()
 
     manuscript_paths = [Path(value) for value in args.manuscript]
@@ -160,13 +274,13 @@ def main() -> int:
         for path in manuscript_paths
         if path.exists()
     )
-    bib_text = "\n\n".join(
-        path.read_text(encoding="utf-8", errors="replace")
+    cited_keys, contexts = extract_citations(manuscript_text)
+    entries = [
+        entry
         for path in bib_paths
         if path.exists()
-    )
-    cited_keys, contexts = extract_citations(manuscript_text)
-    entries = parse_bibtex(bib_text)
+        for entry in parse_reference_file(path)
+    ]
     entry_keys = {entry["key"] for entry in entries}
     textual_keys = [key for key in cited_keys if not key.startswith("numeric:")]
     missing_keys = sorted(key for key in textual_keys if key not in entry_keys)
@@ -212,7 +326,9 @@ def main() -> int:
             ensure_ascii=False,
         )
     )
-    return 0 if not missing_files else 1
+    if args.fail_on_missing and missing_files:
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

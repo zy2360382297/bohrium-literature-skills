@@ -16,7 +16,7 @@ record the build environment.
 2. Extract supplied PDF/text evidence:
 
    ```bash
-   python3 "$SKILL_ROOT/scripts/pdf_evidence.py" \
+   python3 /skills/weekly-skill/scripts/pdf_evidence.py \
      --case /input/case.json --task /input/task.md --out /app/work/evidence
    ```
 
@@ -24,9 +24,18 @@ record the build environment.
    location. Preserve its class, bibliography style, fonts, and required fields.
 4. Adapt content with source-linked edits. Protect equations, numbers, units,
    citations, labels, and figure/table mappings.
-5. Compile using the declared engine. When absent, try `latexmk -pdf`, then
-   `pdflatex` plus `bibtex`/`biber` plus two more LaTeX passes. Record each
-   command and exit code.
+5. Compile using the bundled helper and the declared engine. It supports
+   `latexmk`, `latexmk-xelatex`, `pdflatex`, `xelatex`, and `lualatex`, records
+   every command and exit code, and keeps a failed build inspectable:
+
+   ```bash
+   python3 /skills/weekly-skill/scripts/build_latex.py \
+     --source-dir /app/output/latex --main main.tex \
+     --engine auto --out-record /app/output/latex-build.json
+   ```
+
+   Use `latexmk-xelatex` or `xelatex` for CJK/template requirements. A nonzero
+   result is evidence for a partial result, not a reason to omit the source.
 6. Diagnose the first root error using the `.log`; fix and rebuild. Do not hide
    overflow with font scaling or clipping.
 7. Render at least the first PDF page to PNG when a renderer is available.
@@ -56,6 +65,26 @@ under `/app/output/`. If compilation fails, retain source and logs, set
 
 Read [references/evidence-contract.md](references/evidence-contract.md) for
 source and partial-result rules.
+
+## Completion contract
+
+- Start `/app/output/result.json` from the extractor's
+  `result-skeleton.json` and preserve every live-contract field.
+- Respect the 64-request, 900-second, 16K-response budget. Persist source edits
+  and build logs continuously; do not paste the full manuscript into chat.
+- Deliver editable source plus a genuinely compiled PDF; a preview must be
+  rendered from that PDF rather than a mock image.
+- Run the validator with the live case and result paths, then resolve every
+  reported error:
+
+  ```bash
+  python3 /skills/weekly-skill/scripts/validate_result.py \
+    --case /input/case.json \
+    --result /app/output/result.json \
+    --skill-root /skills/weekly-skill \
+    --profile latex \
+    --report /app/output/validation.json
+  ```
 
 ## Safety and quality
 

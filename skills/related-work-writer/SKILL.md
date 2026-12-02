@@ -16,7 +16,7 @@ method, data, and evaluation rather than concatenating abstracts.
 2. Extract evidence from the actual sources:
 
    ```bash
-   python3 "$SKILL_ROOT/scripts/pdf_evidence.py" \
+   python3 /skills/weekly-skill/scripts/pdf_evidence.py \
      --case /input/case.json --task /input/task.md --out /app/work/evidence
    ```
 
@@ -69,6 +69,26 @@ comparison must point to a supplied source span.
 
 Read [references/evidence-contract.md](references/evidence-contract.md) for
 provenance requirements.
+
+## Completion contract
+
+- Start `/app/output/result.json` from the extractor's
+  `result-skeleton.json` and preserve every live-contract field.
+- Respect the 64-request, 900-second, 16K-response budget. Draft in bounded
+  sections while reusing the persisted comparison matrix.
+- Deliver the requested introduction/related-work prose, not a list of
+  suggestions or an abstract-only outline.
+- Run the validator with the live case and result paths, then resolve every
+  reported error:
+
+  ```bash
+  python3 /skills/weekly-skill/scripts/validate_result.py \
+    --case /input/case.json \
+    --result /app/output/result.json \
+    --skill-root /skills/weekly-skill \
+    --profile related \
+    --report /app/output/validation.json
+  ```
 
 ## Example (illustrative only)
 

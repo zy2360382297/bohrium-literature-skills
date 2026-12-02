@@ -14,11 +14,19 @@ Write an exact, executable account of what was done. Capture absence as a fact.
 2. Extract textual/PDF evidence:
 
    ```bash
-   python3 "$SKILL_ROOT/scripts/pdf_evidence.py" \
+   python3 /skills/weekly-skill/scripts/pdf_evidence.py \
      --case /input/case.json --task /input/task.md --out /app/work/evidence
    ```
 
-3. Inventory parameters by reading the actual files. For every value record name,
+3. Inventory deterministic method facts from the actual configs, logs, and code:
+
+   ```bash
+   python3 /skills/weekly-skill/scripts/inventory_methods.py \
+     --case /input/case.json --out /app/work/methods-inventory.json
+   ```
+
+   Then inspect the cited lines. The inventory skips sensitive keys and never
+   treats a guessed value as reported. For every retained value record name,
    value, unit, affects, source path, and exact locator.
 4. Separate data preparation, training/experiment execution, validation, testing,
    baselines, metrics, and statistical treatment.
@@ -61,6 +69,26 @@ Also write `methods.md`, `parameters.jsonl`, and
 
 Read [references/evidence-contract.md](references/evidence-contract.md) before
 finalizing source locators.
+
+## Completion contract
+
+- Start `/app/output/result.json` from the extractor's
+  `result-skeleton.json` and preserve every live-contract field.
+- Respect the 64-request, 900-second, 16K-response budget. Use the persisted
+  parameter inventory and write method sections in bounded passes.
+- Deliver the requested methods/experiments prose together with the complete
+  parameter and reproducibility records supported by the case.
+- Run the validator with the live case and result paths, then resolve every
+  reported error:
+
+  ```bash
+  python3 /skills/weekly-skill/scripts/validate_result.py \
+    --case /input/case.json \
+    --result /app/output/result.json \
+    --skill-root /skills/weekly-skill \
+    --profile methods \
+    --report /app/output/validation.json
+  ```
 
 ## Exception handling
 

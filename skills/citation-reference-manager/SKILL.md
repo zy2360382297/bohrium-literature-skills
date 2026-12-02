@@ -16,18 +16,19 @@ the sentence it supports.
 2. Extract available sources:
 
    ```bash
-   python3 "$SKILL_ROOT/scripts/pdf_evidence.py" \
+   python3 /skills/weekly-skill/scripts/pdf_evidence.py \
      --case /input/case.json --task /input/task.md --out /app/work/evidence
    ```
 
 3. Parse bibliography entries without discarding unknown fields. Use DOI or
    another exact identifier as the strongest deduplication key; otherwise require
-   compatible title, authors, year, and venue evidence.
+   compatible title, authors, year, and venue evidence. The bundled auditor
+   accepts BibTeX, RIS, and CSL-JSON while clearly labeling local-only metadata.
 4. Run the bundled local auditor against every manuscript and bibliography file
    identified by the case:
 
    ```bash
-   python3 "$SKILL_ROOT/scripts/audit_citations.py" \
+   python3 /skills/weekly-skill/scripts/audit_citations.py \
      --manuscript /app/work/manuscript.md \
      --bib /app/work/references.bib \
      --out /app/work/citation-audit.json
@@ -73,6 +74,27 @@ Also emit `manuscript.md`, `references.bib`, and
 
 Read [references/evidence-contract.md](references/evidence-contract.md) for
 locators and partial statuses.
+
+## Completion contract
+
+- Start `/app/output/result.json` from the extractor's
+  `result-skeleton.json` and preserve every live-contract field.
+- Respect the 64-request, 900-second, 16K-response budget. Persist the audit and
+  bibliography incrementally; never paste an unbounded reference corpus into a
+  single response.
+- Deliver the complete revised manuscript and synchronized bibliography, not
+  only audit advice.
+- Run the validator with the live case and result paths, then resolve every
+  reported error:
+
+  ```bash
+  python3 /skills/weekly-skill/scripts/validate_result.py \
+    --case /input/case.json \
+    --result /app/output/result.json \
+    --skill-root /skills/weekly-skill \
+    --profile citation \
+    --report /app/output/validation.json
+  ```
 
 ## Exception handling
 

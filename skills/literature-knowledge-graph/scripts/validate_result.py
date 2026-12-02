@@ -17,6 +17,14 @@ SECRET_RE = re.compile(
 )
 NUMBER_RE = re.compile(r"(?<![\w.])[-+]?\d+(?:\.\d+)?(?![\w.])")
 CITATION_RE = re.compile(r"\[[0-9,;\-\s]+\]|\\cite\w*\{[^}]+\}")
+UNIT_RE = re.compile(
+    r"(?<![A-Za-z])("
+    r"kg|mg|µg|ng|km|cm|mm|µm|nm|mL|µL|Pa|kPa|MPa|GPa|"
+    r"K|°C|°F|Hz|kHz|MHz|GHz|eV|keV|MeV|GeV|mol|mmol|µmol|"
+    r"h|min|s|ms|µs|ns|W|kW|MW|V|mV|A|mA|J|kJ|MJ|"
+    r"L|dL|cGy|Gy|mSv|Bq|rpm|%"
+    r")(?![A-Za-z])"
+)
 LOCATOR_KEYS = {
     "source_id",
     "source_ids",
@@ -242,6 +250,8 @@ def validate_translation_rows(rows: Any, errors: list[str]) -> None:
             errors.append(f"numeric_token_mismatch:{index}")
         if multiset(CITATION_RE, source) != multiset(CITATION_RE, target):
             errors.append(f"citation_token_mismatch:{index}")
+        if multiset(UNIT_RE, source) != multiset(UNIT_RE, target):
+            errors.append(f"unit_token_mismatch:{index}")
 
 
 def validate_profile(profile: str, result: dict[str, Any], errors: list[str], warnings: list[str]) -> None:
@@ -264,6 +274,12 @@ def validate_profile(profile: str, result: dict[str, Any], errors: list[str], wa
 
     if profile == "translation":
         validate_translation_rows(result.get("translations"), errors)
+        glossary = result.get("glossary")
+        if not isinstance(glossary, list) or not glossary:
+            warnings.append("translation_glossary_missing_or_empty")
+    elif profile == "notes":
+        if not isinstance(result.get("section_notes"), list) or not result.get("section_notes"):
+            errors.append("notes_section_notes_missing_or_empty")
     elif profile == "graph":
         queries = result.get("queries")
         if not isinstance(queries, list) or len(queries) < 3:
@@ -281,6 +297,67 @@ def validate_profile(profile: str, result: dict[str, Any], errors: list[str], wa
                     continue
                 if edge.get("source") not in node_ids or edge.get("target") not in node_ids:
                     errors.append(f"graph_dangling_edge:{index}")
+            edge_ids = [
+                edge.get("edge_id") or edge.get("id")
+                for edge in edges
+                if isinstance(edge, dict)
+            ]
+            if len(edge_ids) != len(set(edge_ids)):
+                errors.append("graph_duplicate_edge_ids")
+        node_ids = [
+            node.get("node_id") or node.get("id")
+            for node in result.get("nodes", [])
+            if isinstance(node, dict)
+        ]
+        if len(node_ids) != len(set(node_ids)):
+            errors.append("graph_duplicate_node_ids")
+        if isinstance(queries, list):
+            for index, query in enumerate(queries):
+                if isinstance(query, dict) and query.get("status") not in {
+                    "success",
+                    "no_result",
+                    "unable",
+                }:
+                    warnings.append(f"graph_query_status_unclassified:{index}")
+    elif profile == "nanopublication":
+        rows = result.get("nanopublications")
+        if not isinstance(rows, list) or not rows:
+            errors.append("nanopublications_missing_or_empty")
+        elif isinstance(rows, list):
+            local_ids = []
+            for index, row in enumerate(rows):
+                if not isinstance(row, dict):
+                    errors.append(f"nanopublication_not_object:{index}")
+                    continue
+                local_id = row.get("local_id")
+                if not local_id:
+                    errors.append(f"nanopublication_local_id_missing:{index}")
+                else:
+                    local_ids.append(local_id)
+                assertion = row.get("assertion")
+                if not isinstance(assertion, dict) or not all(
+                    assertion.get(key)
+                    for key in ("subject", "predicate", "object")
+                ):
+                    errors.append(f"nanopublication_assertion_incomplete:{index}")
+                if not has_locator(row.get("evidence")) and not has_locator(row):
+                    errors.append(f"nanopublication_evidence_missing:{index}")
+            if len(local_ids) != len(set(local_ids)):
+                errors.append("nanopublication_duplicate_local_ids")
+    elif profile == "polish":
+        if not str(result.get("revised_text") or "").strip():
+            errors.append("polish_revised_text_missing")
+        if not isinstance(result.get("edit_log"), list) or not result.get("edit_log"):
+            errors.append("polish_edit_log_missing_or_empty")
+    elif profile == "related":
+        for field in ("research_gap", "contributions", "claim_evidence_map"):
+            if not result.get(field):
+                errors.append(f"related_field_missing_or_empty:{field}")
+    elif profile == "methods":
+        if not isinstance(result.get("parameter_table"), list) or not result.get("parameter_table"):
+            errors.append("methods_parameter_table_missing_or_empty")
+        if not isinstance(result.get("missing_information"), list):
+            errors.append("methods_missing_information_must_be_list")
     elif profile == "latex" and result.get("status") == "success":
         pdf = result.get("compiled_pdf")
         if not pdf:
@@ -300,6 +377,10 @@ def main() -> int:
     parser.add_argument("--skill-root", default=".")
     parser.add_argument("--profile", choices=sorted(PROFILE_FIELDS), default="generic")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--report",
+        help="Write the machine-readable validation report to this path.",
+    )
     args = parser.parse_args()
 
     errors: list[str] = []
@@ -351,12 +432,21 @@ def main() -> int:
         errors.append("status_must_be_success_partial_unable_or_failed")
     if not isinstance(result_data.get("sources"), list):
         errors.append("sources_must_be_a_list")
+    elif result_data.get("status") == "success" and not result_data.get("sources"):
+        errors.append("successful_result_requires_sources")
+    for index, source in enumerate(result_data.get("sources", [])):
+        if not isinstance(source, dict):
+            errors.append(f"source_not_object:{index}")
+        elif not source.get("source_id"):
+            errors.append(f"source_id_missing:{index}")
     if "uncertainty" not in result_data:
         errors.append("missing_uncertainty")
     elif not isinstance(result_data.get("uncertainty"), list):
         errors.append("uncertainty_must_be_a_list")
     if "change_records" not in result_data:
-        warnings.append("missing_change_records")
+        errors.append("missing_change_records")
+    elif not isinstance(result_data.get("change_records"), list):
+        errors.append("change_records_must_be_a_list")
 
     contract = find_contract(case_data)
     fields = expected_fields(contract)
@@ -393,11 +483,20 @@ def main() -> int:
     report = {
         "status": "passed" if not errors else "failed",
         "profile": args.profile,
+        "case_path": str(case_path),
+        "result_path": str(result_path),
         "errors": errors,
         "warnings": warnings,
         "expected_contract_fields": fields,
         "result_status": result_data.get("status"),
     }
+    if args.report:
+        report_path = Path(args.report)
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:

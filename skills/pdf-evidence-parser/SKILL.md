@@ -13,11 +13,10 @@ for complete text, correct reading order, explicit structure, and honest gaps.
 1. Read `/input/case.json`, `/input/task.md`, and
    `/input/environment/resources.yaml` when present. Record the requested
    output fields, language, page limits, and source files.
-2. Run the bundled extractor. Replace `SKILL_ROOT` with the installed Skill
-   directory, normally `/skills/weekly-skill`.
+2. Run the bundled extractor from the Harbor contract's fixed install path:
 
    ```bash
-   python3 "$SKILL_ROOT/scripts/pdf_evidence.py" \
+   python3 /skills/weekly-skill/scripts/pdf_evidence.py \
      --case /input/case.json \
      --task /input/task.md \
      --out /app/work/evidence
@@ -72,6 +71,27 @@ inventing a PDF page.
 Read [references/evidence-contract.md](references/evidence-contract.md) before
 choosing the final fields or locator format.
 
+## Completion contract
+
+- Start `/app/output/result.json` from
+  `/app/work/evidence/result-skeleton.json`; preserve every live-contract field.
+- Respect the 64-request, 900-second, 16K-response budget. Write a compact
+  partial result early; keep bulk text in sidecar files and keep each response
+  bounded to the requested scope.
+- An unreadable source or missing tool produces an honest `partial`, `unable`,
+  or `failed` result, not a guessed answer or a stopped run.
+- Run the validator with the live case and result paths, then resolve every
+  reported error:
+
+  ```bash
+  python3 /skills/weekly-skill/scripts/validate_result.py \
+    --case /input/case.json \
+    --result /app/output/result.json \
+    --skill-root /skills/weekly-skill \
+    --profile parsing \
+    --report /app/output/validation.json
+  ```
+
 ## Exception handling
 
 - Encrypted PDF: report `failed` or `partial`, name `encrypted_pdf_requires_password`,
@@ -92,8 +112,8 @@ Input: `{"case_id":"demo","output_contract":{"sections":"array","tables":"array"
 Call:
 
 ```bash
-python3 "$SKILL_ROOT/scripts/pdf_evidence.py" --case case.json --task task.md --out /app/work/evidence
-python3 "$SKILL_ROOT/scripts/validate_result.py" --case case.json --result /app/output/result.json --skill-root "$SKILL_ROOT" --profile parsing
+python3 /skills/weekly-skill/scripts/pdf_evidence.py --case /input/case.json --task /input/task.md --out /app/work/evidence
+python3 /skills/weekly-skill/scripts/validate_result.py --case /input/case.json --result /app/output/result.json --skill-root /skills/weekly-skill --profile parsing
 ```
 
 An illustrative output row is:

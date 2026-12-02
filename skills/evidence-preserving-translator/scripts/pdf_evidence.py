@@ -48,8 +48,29 @@ TEXT_EXTENSIONS = {
     ".tsv",
     ".yaml",
     ".yml",
+    ".py",
+    ".r",
+    ".jl",
+    ".m",
+    ".sh",
+    ".ps1",
+    ".bat",
+    ".toml",
+    ".ini",
+    ".cfg",
+    ".conf",
+    ".log",
+    ".ipynb",
 }
 SUPPORTED_EXTENSIONS = TEXT_EXTENSIONS | {".pdf", ".docx"}
+CONTROL_FILENAMES = {
+    "case.json",
+    "task.md",
+    "resources.yaml",
+    "resources.yml",
+    "corpus-manifest.json",
+    "manifest.json",
+}
 HEADING_RE = re.compile(
     r"^\s*(?:(?:\d+(?:\.\d+)*)|(?:[IVX]+)|(?:[A-Z]))[.)]?\s+\S",
     re.IGNORECASE,
@@ -144,6 +165,31 @@ def find_contract(value: Any) -> Any:
     return None
 
 
+def load_task_payload(task_path: Path) -> dict[str, Any]:
+    """Read a task-side JSON example or contract without treating it as evidence."""
+    if not task_path.is_file():
+        return {}
+    text = task_path.read_text(encoding="utf-8", errors="replace")
+    candidates = re.findall(
+        r"```(?:json|JSON)?\s*\n(.*?)\n```",
+        text,
+        flags=re.DOTALL,
+    )
+    if not candidates:
+        candidates = [text]
+    for candidate in candidates:
+        candidate = candidate.strip()
+        if not candidate.startswith("{"):
+            continue
+        try:
+            value = json.loads(candidate)
+        except Exception:
+            continue
+        if isinstance(value, dict):
+            return value
+    return {}
+
+
 def contract_top_level_names(contract: Any) -> list[str]:
     if isinstance(contract, dict):
         for key in ("fields", "required", "properties", "schema"):
@@ -160,35 +206,89 @@ def contract_top_level_names(contract: Any) -> list[str]:
     return []
 
 
-def discover_inputs(case_path: Path, case_data: Any) -> list[Path]:
+def contract_field_default(contract: Any, field: str) -> Any:
+    value: Any = None
+    if isinstance(contract, dict):
+        value = contract.get(field)
+        for container_key in ("fields", "properties", "outputs"):
+            container = contract.get(container_key)
+            if isinstance(container, dict) and field in container:
+                value = container[field]
+                break
+        schema = contract.get("schema")
+        if isinstance(schema, dict):
+            properties = schema.get("properties")
+            if isinstance(properties, dict) and field in properties:
+                value = properties[field]
+    if isinstance(value, dict):
+        value = value.get("type", value.get("schema", value.get("value")))
+    if isinstance(value, str):
+        kind = value.strip().lower()
+        if kind in {"array", "list"}:
+            return []
+        if kind in {"object", "dict", "mapping"}:
+            return {}
+        if kind in {"string", "str", "text"}:
+            return ""
+        if kind in {"boolean", "bool"}:
+            return False
+    return None
+
+
+def discover_inputs(
+    case_path: Path, case_data: Any, excluded_root: Path | None = None
+) -> list[Path]:
     base = case_path.parent
     found: list[Path] = []
     seen: set[Path] = set()
+    candidates: list[Path] = []
 
-    def add(path: Path) -> None:
+    def resolve_candidate(path: Path) -> None:
         try:
             resolved = path.resolve()
         except OSError:
             return
-        if (
-            resolved.is_file()
-            and resolved.suffix.lower() in SUPPORTED_EXTENSIONS
-            and resolved not in seen
-            and resolved.name not in {"case.json", "task.md"}
-        ):
-            seen.add(resolved)
-            found.append(resolved)
+        if excluded_root is not None:
+            try:
+                resolved.relative_to(excluded_root.resolve())
+                return
+            except ValueError:
+                pass
+        if resolved.is_file() and resolved not in candidates:
+            candidates.append(resolved)
 
     for value in iter_paths(case_data):
         candidate = Path(value)
         if not candidate.is_absolute():
             candidate = base / candidate
-        add(candidate)
+        resolve_candidate(candidate)
 
     for root in (base, base.parent / "input"):
         if root.exists():
             for path in root.rglob("*"):
-                add(path)
+                resolve_candidate(path)
+
+    # Version 15 supplies material.json only as an index of the two real
+    # paper bodies. Keep material.json when it is the only material, but do not
+    # duplicate every paragraph when primary/secondary bodies are also present.
+    has_split_material = any(
+        path.name.lower()
+        in {"primary-material.json", "secondary-material.json"}
+        for path in candidates
+    )
+    for resolved in candidates:
+        if (
+            resolved.is_file()
+            and resolved.suffix.lower() in SUPPORTED_EXTENSIONS
+            and resolved not in seen
+            and resolved.name.lower() not in CONTROL_FILENAMES
+            and not (
+                has_split_material
+                and resolved.name.lower() == "material.json"
+            )
+        ):
+            seen.add(resolved)
+            found.append(resolved)
 
     return sorted(found, key=lambda p: (p.suffix.lower() != ".pdf", str(p)))
 
@@ -200,6 +300,26 @@ def read_optional_module(names: list[str]) -> Any:
         except Exception:
             pass
     return None
+
+
+def failed_source(path: Path, source_id: str, exc: Exception) -> dict[str, Any]:
+    """Represent a file-local failure without aborting the full corpus."""
+    return {
+        "source_id": source_id,
+        "path": str(path),
+        "kind": path.suffix.lower().lstrip(".") or "unknown",
+        "sha256": sha256_file(path),
+        "reader": None,
+        "pages": [],
+        "tables": [],
+        "figures": [],
+        "formulas": [],
+        "sections": [],
+        "marginalia": [],
+        "warnings": [f"source_processing_failed:{type(exc).__name__}:{exc}"],
+        "status": "failed",
+        "_block_rows": [],
+    }
 
 
 def extract_pdf_blocks(page: Any, pymupdf: Any) -> list[dict[str, Any]]:
@@ -938,33 +1058,154 @@ def extract_textual(path: Path, source_id: str) -> dict[str, Any]:
                 values = [json.loads(line) for line in raw.splitlines() if line.strip()]
             else:
                 values = json.loads(raw)
-            for index, value in enumerate(values if isinstance(values, list) else [values], start=1):
-                if isinstance(value, dict):
-                    text = value.get("text") or value.get("content") or value.get("body") or value.get("title")
-                    if not text:
-                        text = json.dumps(value, ensure_ascii=False)
-                    paragraph_id = (
-                        value.get("paragraph_id")
-                        or value.get("id")
-                        or value.get("paragraphId")
-                        or f"json-{index:04d}"
-                    )
-                else:
-                    text = str(value)
-                    paragraph_id = f"json-{index:04d}"
-                rows.append(
-                    {
-                        "source_id": source_id,
-                        "page": None,
-                        "paragraph_id": str(paragraph_id),
-                        "block_id": str(paragraph_id),
-                        "order": index,
-                        "bbox": None,
-                        "kind": "paragraph",
-                        "font_size": None,
-                        "text": norm_space(str(text)),
-                    }
+            text_keys = (
+                "text",
+                "content",
+                "body",
+                "paragraph",
+                "passage",
+                "caption",
+                "abstract",
+                "title",
+                "heading",
+                "article_title",
+            )
+            metadata_keys = (
+                "source_id",
+                "paper_id",
+                "document_id",
+                "doi",
+                "section",
+                "section_id",
+                "section_title",
+                "language",
+            )
+            text_collection_keys = {
+                "paragraphs",
+                "passages",
+                "sentences",
+                "texts",
+                "contents",
+                "bodies",
+                "captions",
+                "titles",
+            }
+
+            def walk(
+                value: Any,
+                path_value: str,
+                context: dict[str, Any],
+                allow_string: bool = False,
+            ) -> None:
+                if isinstance(value, list):
+                    for child_index, child in enumerate(value, start=1):
+                        walk(
+                            child,
+                            f"{path_value}[{child_index}]",
+                            context,
+                            allow_string=allow_string,
+                        )
+                    return
+                if isinstance(value, str):
+                    if not allow_string:
+                        return
+                    text = norm_space(value)
+                    if text:
+                        rows.append(
+                            {
+                                "source_id": source_id,
+                                "page": None,
+                                "paragraph_id": path_value,
+                                "block_id": path_value,
+                                "order": len(rows) + 1,
+                                "bbox": None,
+                                "kind": "paragraph",
+                                "font_size": None,
+                                "text": text,
+                                **context,
+                            }
+                        )
+                    return
+                if not isinstance(value, dict):
+                    return
+
+                local_context = dict(context)
+                for key in metadata_keys:
+                    item = value.get(key)
+                    if isinstance(item, (str, int, float)):
+                        local_context[key] = item
+                title_value = value.get("title")
+                if (
+                    isinstance(title_value, str)
+                    and title_value.strip()
+                    and "section_title" not in local_context
+                ):
+                    local_context["section_title"] = norm_space(title_value)
+                local_id = (
+                    value.get("paragraph_id")
+                    or value.get("paragraphId")
+                    or value.get("block_id")
+                    or value.get("id")
                 )
+                text_value = next(
+                    (
+                        value.get(key)
+                        for key in text_keys
+                        if isinstance(value.get(key), str) and value.get(key).strip()
+                    ),
+                    None,
+                )
+                if text_value is not None:
+                    paragraph_id = str(local_id or path_value)
+                    rows.append(
+                        {
+                            "source_id": source_id,
+                            "page": value.get("page"),
+                            "paragraph_id": paragraph_id,
+                            "block_id": paragraph_id,
+                            "order": len(rows) + 1,
+                            "bbox": value.get("bbox"),
+                            "kind": str(value.get("kind") or "paragraph"),
+                            "font_size": None,
+                            "text": norm_space(text_value),
+                            "json_path": path_value,
+                            **local_context,
+                        }
+                    )
+
+                for key, child in value.items():
+                    if key in text_keys:
+                        continue
+                    walk(
+                        child,
+                        f"{path_value}.{key}",
+                        local_context,
+                        allow_string=key.lower() in text_collection_keys,
+                    )
+
+            walk(
+                values,
+                "root",
+                {},
+                allow_string=isinstance(values, list)
+                and all(isinstance(item, str) for item in values),
+            )
+            if not rows:
+                text = norm_space(raw)
+                if text:
+                    rows.append(
+                        {
+                            "source_id": source_id,
+                            "page": None,
+                            "paragraph_id": "root",
+                            "block_id": "root",
+                            "order": 1,
+                            "bbox": None,
+                            "kind": "raw_json",
+                            "font_size": None,
+                            "text": text,
+                        }
+                    )
         except Exception as exc:
             warnings.append(f"json_parse_failed:{type(exc).__name__}:{exc}")
             status = "partial"
@@ -984,19 +1225,63 @@ def extract_textual(path: Path, source_id: str) -> dict[str, Any]:
     elif suffix in {".xml", ".xhtml", ".html"}:
         try:
             root = ET.fromstring(raw)
-            candidates = []
+            block_tags = {
+                "article-title",
+                "abstract",
+                "title",
+                "p",
+                "caption",
+                "label",
+                "td",
+                "th",
+                "kwd",
+            }
+            parents = {child: parent for parent in root.iter() for child in parent}
+            candidates: list[tuple[Any, str, str]] = []
             for element in root.iter():
                 tag = element.tag.rsplit("}", 1)[-1].lower()
-                if tag in {"p", "title", "sec", "abstract", "caption", "label", "td", "th"}:
-                    text = norm_space(" ".join(element.itertext()))
-                    if text:
-                        candidates.append((element, text, tag))
+                if tag not in block_tags:
+                    continue
+                # Keep leaf prose blocks. A section or abstract wrapper would
+                # otherwise duplicate every nested paragraph and title.
+                nested = [
+                    child
+                    for child in element.iter()
+                    if child is not element
+                    and child.tag.rsplit("}", 1)[-1].lower() in block_tags
+                ]
+                if nested:
+                    continue
+                text = norm_space(" ".join(element.itertext()))
+                if text:
+                    candidates.append((element, text, tag))
             for index, (element, text, tag) in enumerate(candidates, start=1):
                 element_id = (
                     element.attrib.get("id")
                     or element.attrib.get("{http://www.w3.org/XML/1998/namespace}id")
                     or f"{tag}-{index:04d}"
                 )
+                parent_section_id = None
+                parent_section_title = None
+                ancestor = parents.get(element)
+                while ancestor is not None:
+                    ancestor_tag = ancestor.tag.rsplit("}", 1)[-1].lower()
+                    if ancestor_tag == "sec":
+                        parent_section_id = ancestor.attrib.get("id")
+                        title_element = next(
+                            (
+                                child
+                                for child in ancestor
+                                if child.tag.rsplit("}", 1)[-1].lower() == "title"
+                            ),
+                            None,
+                        )
+                        if title_element is not None:
+                            parent_section_title = norm_space(
+                                " ".join(title_element.itertext())
+                            )
+                        break
+                    ancestor = parents.get(ancestor)
                 rows.append(
                     {
                         "source_id": source_id,
@@ -1008,6 +1293,8 @@ def extract_textual(path: Path, source_id: str) -> dict[str, Any]:
                         "kind": "heading" if tag == "title" else ("table_cell" if tag in {"td", "th"} else "paragraph"),
                         "font_size": None,
                         "text": text,
+                        "parent_section_id": parent_section_id,
+                        "parent_section_title": parent_section_title,
                     }
                 )
         except Exception as exc:
@@ -1182,8 +1469,15 @@ def extract_reference_entries(
     return entries
 
 
-def build_contract_skeleton(case_data: Any, case_id: str, docs: list[dict[str, Any]]) -> dict[str, Any]:
+def build_contract_skeleton(
+    case_data: Any,
+    task_data: dict[str, Any],
+    case_id: str,
+    docs: list[dict[str, Any]],
+) -> dict[str, Any]:
     contract = find_contract(case_data)
+    if contract is None:
+        contract = find_contract(task_data)
     names = contract_top_level_names(contract)
     skeleton = {
         "case_id": case_id,
@@ -1208,8 +1502,71 @@ def build_contract_skeleton(case_data: Any, case_id: str, docs: list[dict[str, A
     }
     for name in names:
         if name not in skeleton:
-            skeleton[name] = None
+            skeleton[name] = contract_field_default(contract, name)
     return skeleton
+
+
+def write_empty_evidence(
+    out_dir: Path,
+    case_path: Path,
+    task_path: Path,
+    case_data: dict[str, Any],
+    task_data: dict[str, Any],
+    case_id: str,
+    reason: str,
+) -> dict[str, Any]:
+    """Write an honest, contract-complete partial package when no input is usable."""
+    case_payload = {
+        "case_id": case_id,
+        "status": "unable",
+        "sources": [],
+        "uncertainty": [reason],
+        "change_records": [
+            {
+                "change": "created an honest no-evidence package",
+                "reason": reason,
+                "time": now_utc(),
+            }
+        ],
+        "output_contract": find_contract(case_data) or find_contract(task_data),
+    }
+    contract_names = contract_top_level_names(
+        find_contract(case_data) or find_contract(task_data)
+    )
+    for name in contract_names:
+        if name not in case_payload:
+            case_payload[name] = None
+
+    manifest = {
+        "schema_version": "pdf-evidence/v1",
+        "generated_at": now_utc(),
+        "status": "unable",
+        "case_id": case_id,
+        "case_file": str(case_path),
+        "task_file": str(task_path),
+        "python": sys.version.split()[0],
+        "tooling": {},
+        "inputs": [],
+        "evidence_policy": {
+            "uncertainty": "no supported input was available; no content was invented",
+        },
+        "documents": [],
+        "uncertainty": [reason],
+    }
+    write_json(out_dir / "document.json", manifest)
+    write_jsonl(out_dir / "blocks.jsonl", [])
+    for name in ("tables.json", "figures.json", "formulas.json", "sections.json"):
+        write_json(out_dir / name, [])
+    write_jsonl(out_dir / "pages.jsonl", [])
+    write_json(out_dir / "result-skeleton.json", case_payload)
+    (out_dir / "README.md").write_text(
+        "# Evidence extraction report\n\n"
+        "- Status: `unable`\n"
+        f"- Case ID: `{case_id or 'unknown'}`\n"
+        f"- Reason: {reason}\n",
+        encoding="utf-8",
+    )
+    return manifest
 
 
 def main() -> int:
@@ -1220,6 +1577,11 @@ def main() -> int:
     parser.add_argument("--preview-pages", type=int, default=1)
     parser.add_argument("--max-pages", type=int, default=0)
     parser.add_argument("--ocr", choices=["auto", "always", "never"], default="auto")
+    parser.add_argument(
+        "--fail-on-unreadable",
+        action="store_true",
+        help="Return nonzero when the evidence summary is failed or unable.",
+    )
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args()
 
@@ -1236,6 +1598,7 @@ def main() -> int:
     except Exception as exc:
         print(f"ERROR: cannot parse case JSON: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
+    task_data = load_task_payload(task_path)
 
     case_id = str(
         case_data.get("case_id")
@@ -1245,28 +1608,53 @@ def main() -> int:
         if isinstance(case_data, dict)
         else ""
     )
-    inputs = discover_inputs(case_path, case_data)
+    inputs = discover_inputs(case_path, case_data, excluded_root=out_dir)
     if not inputs:
-        print("ERROR: no supported input materials found", file=sys.stderr)
-        return 2
+        manifest = write_empty_evidence(
+            out_dir,
+            case_path,
+            task_path,
+            case_data,
+            task_data,
+            case_id,
+            "no_supported_input_materials_found",
+        )
+        if not args.quiet:
+            print(
+                json.dumps(
+                    {
+                        "status": manifest["status"],
+                        "case_id": case_id,
+                        "inputs": 0,
+                        "blocks": 0,
+                        "out": str(out_dir),
+                        "warnings": 1,
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        return 1 if args.fail_on_unreadable else 0
 
     docs: list[dict[str, Any]] = []
     all_blocks: list[dict[str, Any]] = []
     for index, path in enumerate(inputs, start=1):
         source_id = f"src-{index:02d}-{safe_id(path.stem)}"
-        if path.suffix.lower() == ".pdf":
-            doc = extract_pdf(
-                path,
-                source_id,
-                out_dir,
-                max(0, args.preview_pages),
-                args.ocr,
-                max(0, args.max_pages),
-            )
-        elif path.suffix.lower() == ".docx":
-            doc = extract_docx(path, source_id)
-        else:
-            doc = extract_textual(path, source_id)
+        try:
+            if path.suffix.lower() == ".pdf":
+                doc = extract_pdf(
+                    path,
+                    source_id,
+                    out_dir,
+                    max(0, args.preview_pages),
+                    args.ocr,
+                    max(0, args.max_pages),
+                )
+            elif path.suffix.lower() == ".docx":
+                doc = extract_docx(path, source_id)
+            else:
+                doc = extract_textual(path, source_id)
+        except Exception as exc:
+            doc = failed_source(path, source_id, exc)
         block_rows = doc.pop("_block_rows", [])
         doc["continuations"] = find_cross_page_continuations(block_rows)
         doc["references"] = extract_reference_entries(block_rows)
@@ -1364,7 +1752,7 @@ def main() -> int:
     )
     write_json(
         out_dir / "result-skeleton.json",
-        build_contract_skeleton(case_data, case_id, docs),
+        build_contract_skeleton(case_data, task_data, case_id, docs),
     )
     report_lines = [
         "# Evidence extraction report",
@@ -1401,7 +1789,9 @@ def main() -> int:
                 ensure_ascii=False,
             )
         )
-    return 0 if summary_status in {"success", "partial"} else 1
+    if args.fail_on_unreadable and summary_status not in {"success", "partial"}:
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

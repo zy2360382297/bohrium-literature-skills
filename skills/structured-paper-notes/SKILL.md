@@ -15,7 +15,7 @@ Record provenance before summarizing.
 2. Run:
 
    ```bash
-   python3 "$SKILL_ROOT/scripts/pdf_evidence.py" \
+   python3 /skills/weekly-skill/scripts/pdf_evidence.py \
      --case /input/case.json --task /input/task.md --out /app/work/evidence
    ```
 
@@ -51,6 +51,25 @@ Never relabel a reconstructed page as an original PDF page.
 
 Read [references/evidence-contract.md](references/evidence-contract.md) before
 finalizing locators.
+
+## Completion contract
+
+- Start `/app/output/result.json` from the extractor's
+  `result-skeleton.json` and preserve every live-contract field.
+- Respect the 64-request, 900-second, 16K-response budget. Save a compact
+  partial note set early and expand in source order without repeating evidence.
+- Cover the requested paper scope with real notes, not a generic template.
+- Run the validator with the live case and result paths, then resolve every
+  reported error:
+
+  ```bash
+  python3 /skills/weekly-skill/scripts/validate_result.py \
+    --case /input/case.json \
+    --result /app/output/result.json \
+    --skill-root /skills/weekly-skill \
+    --profile notes \
+    --report /app/output/validation.json
+  ```
 
 ## Quality checks
 

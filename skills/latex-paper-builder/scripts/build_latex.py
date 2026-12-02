@@ -67,13 +67,62 @@ def run(command: list[str], cwd: Path, timeout: int) -> dict:
         }
 
 
+def render_preview(pdf_path: Path, preview_path: Path) -> str | None:
+    preview_path.parent.mkdir(parents=True, exist_ok=True)
+    for module_name in ("pymupdf", "fitz"):
+        try:
+            module = __import__(module_name)
+            document = module.open(pdf_path)
+            try:
+                if len(document):
+                    pixmap = document[0].get_pixmap(
+                        matrix=module.Matrix(150 / 72, 150 / 72),
+                        alpha=False,
+                    )
+                    pixmap.save(preview_path)
+                    return str(preview_path)
+            finally:
+                document.close()
+        except Exception:
+            continue
+    executable = shutil.which("pdftoppm")
+    if executable:
+        record = run(
+            [
+                executable,
+                "-f",
+                "1",
+                "-singlefile",
+                "-png",
+                "-r",
+                "150",
+                str(pdf_path),
+                str(preview_path.with_suffix("")),
+            ],
+            pdf_path.parent,
+            60,
+        )
+        if record["exit_code"] == 0 and preview_path.exists():
+            return str(preview_path)
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-dir", required=True)
     parser.add_argument("--main", default="main.tex")
     parser.add_argument("--out-record", default="/app/output/latex-build.json")
-    parser.add_argument("--engine", choices=["auto", "latexmk", "pdflatex"], default="auto")
+    parser.add_argument(
+        "--engine",
+        choices=["auto", "latexmk", "latexmk-xelatex", "pdflatex", "xelatex", "lualatex"],
+        default="auto",
+    )
     parser.add_argument("--timeout", type=int, default=120)
+    parser.add_argument(
+        "--fail-on-error",
+        action="store_true",
+        help="Return nonzero when the build does not produce a current PDF.",
+    )
     args = parser.parse_args()
 
     source = Path(args.source_dir).resolve()
@@ -86,8 +135,24 @@ def main() -> int:
     engine = args.engine
     latexmk = shutil.which("latexmk")
     pdflatex = shutil.which("pdflatex")
+    xelatex = shutil.which("xelatex")
+    lualatex = shutil.which("lualatex")
     if engine == "auto":
-        engine = "latexmk" if latexmk else ("pdflatex" if pdflatex else "")
+        engine = (
+            "latexmk"
+            if latexmk
+            else ("xelatex" if xelatex else ("lualatex" if lualatex else ("pdflatex" if pdflatex else "")))
+        )
+    elif engine == "latexmk" and not latexmk:
+        engine = ""
+    elif engine == "latexmk-xelatex" and not (latexmk and xelatex):
+        engine = ""
+    elif engine == "pdflatex" and not pdflatex:
+        engine = ""
+    elif engine == "xelatex" and not xelatex:
+        engine = ""
+    elif engine == "lualatex" and not lualatex:
+        engine = ""
     if not engine:
         record = {
             "status": "failed",
@@ -95,8 +160,12 @@ def main() -> int:
             "tools": {
                 "latexmk": latexmk,
                 "pdflatex": pdflatex,
+                "xelatex": xelatex,
+                "lualatex": lualatex,
                 "latexmk_version": tool_version("latexmk"),
                 "pdflatex_version": tool_version("pdflatex"),
+                "xelatex_version": tool_version("xelatex"),
+                "lualatex_version": tool_version("lualatex"),
             },
             "commands": [],
         }
@@ -105,14 +174,20 @@ def main() -> int:
             json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
         print(json.dumps(record, ensure_ascii=False))
-        return 1
+        return 1 if args.fail_on_error else 0
 
-    if engine == "latexmk":
+    direct_engine = {
+        "pdflatex": pdflatex,
+        "xelatex": xelatex,
+        "lualatex": lualatex,
+    }.get(engine)
+    if engine in {"latexmk", "latexmk-xelatex"}:
+        latexmk_mode = ["-xelatex"] if engine == "latexmk-xelatex" else ["-pdf"]
         commands.append(
             run(
                 [
                     latexmk,
-                    "-pdf",
+                    *latexmk_mode,
                     "-interaction=nonstopmode",
                     "-halt-on-error",
                     "-file-line-error",
@@ -124,7 +199,7 @@ def main() -> int:
         )
     else:
         common = [
-            pdflatex or "pdflatex",
+            direct_engine or engine,
             "-interaction=nonstopmode",
             "-halt-on-error",
             "-file-line-error",
@@ -155,48 +230,32 @@ def main() -> int:
                 break
 
     preview_path = source / "preview" / "page-001.png"
-    preview_ok = False
-    if pdf_path.exists():
-        try:
-            import pymupdf  # type: ignore
+    rendered_preview = render_preview(pdf_path, preview_path) if pdf_path.exists() else None
 
-            doc = pymupdf.open(pdf_path)
-            if len(doc):
-                preview_path.parent.mkdir(parents=True, exist_ok=True)
-                pix = doc[0].get_pixmap(matrix=pymupdf.Matrix(150 / 72, 150 / 72), alpha=False)
-                pix.save(preview_path)
-                preview_ok = True
-            doc.close()
-        except Exception:
-            try:
-                import fitz  # type: ignore
-
-                doc = fitz.open(pdf_path)
-                if len(doc):
-                    preview_path.parent.mkdir(parents=True, exist_ok=True)
-                    pix = doc[0].get_pixmap(matrix=fitz.Matrix(150 / 72, 150 / 72), alpha=False)
-                    pix.save(preview_path)
-                    preview_ok = True
-                doc.close()
-            except Exception:
-                preview_ok = False
-
-    success = pdf_path.exists() and commands and commands[-1]["exit_code"] == 0
+    success = (
+        pdf_path.exists()
+        and bool(commands)
+        and all(command["exit_code"] == 0 for command in commands)
+    )
     record = {
         "status": "success" if success else "failed",
         "engine": engine,
         "source_dir": str(source),
         "main_tex": str(main_tex),
         "pdf": str(pdf_path) if pdf_path.exists() else None,
-        "preview": str(preview_path) if preview_ok else None,
+        "preview": rendered_preview,
         "first_error": first_error or None,
         "tools": {
             "latexmk": latexmk,
             "pdflatex": pdflatex,
+            "xelatex": xelatex,
+            "lualatex": lualatex,
             "bibtex": shutil.which("bibtex"),
             "biber": shutil.which("biber"),
             "latexmk_version": tool_version("latexmk"),
             "pdflatex_version": tool_version("pdflatex"),
+            "xelatex_version": tool_version("xelatex"),
+            "lualatex_version": tool_version("lualatex"),
         },
         "commands": commands,
         "environment": {
@@ -211,7 +270,7 @@ def main() -> int:
         json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     print(json.dumps({k: record[k] for k in ("status", "engine", "pdf", "preview", "first_error")}, ensure_ascii=False))
-    return 0 if success else 1
+    return 0 if success or not args.fail_on_error else 1
 
 
 if __name__ == "__main__":

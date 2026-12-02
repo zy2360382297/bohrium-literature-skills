@@ -15,7 +15,7 @@ Make each assertion independently assessable. Keep evidence minimal and exact.
 2. Extract source evidence:
 
    ```bash
-   python3 "$SKILL_ROOT/scripts/pdf_evidence.py" \
+   python3 /skills/weekly-skill/scripts/pdf_evidence.py \
      --case /input/case.json --task /input/task.md --out /app/work/evidence
    ```
 
@@ -69,6 +69,26 @@ the mapping has been validated.
 
 Read [references/evidence-contract.md](references/evidence-contract.md) for
 source locators and honest partial statuses.
+
+## Completion contract
+
+- Start `/app/output/result.json` from the extractor's
+  `result-skeleton.json` and preserve every live-contract field.
+- Respect the 64-request, 900-second, 16K-response budget. Batch atomic
+  assertions, persist each verified batch, and stop rather than copying an
+  oversized evidence corpus into one response.
+- Include every requested atomic assertion that the supplied evidence supports.
+- Run the validator with the live case and result paths, then resolve every
+  reported error:
+
+  ```bash
+  python3 /skills/weekly-skill/scripts/validate_result.py \
+    --case /input/case.json \
+    --result /app/output/result.json \
+    --skill-root /skills/weekly-skill \
+    --profile nanopublication \
+    --report /app/output/validation.json
+  ```
 
 ## Exception handling
 

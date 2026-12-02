@@ -13,11 +13,14 @@ identity and experimental scope separate across papers.
 1. Read `/input/case.json`, `/input/task.md`,
    `/input/environment/resources.yaml`, and any corpus manifest. Identify each
    independent paper's source id, DOI/title/authors, paragraph ids, and requested
-   entity/relation types.
+   entity/relation types. When the input contains both an index-only
+   `material.json` and separate `primary-material.json` /
+   `secondary-material.json` bodies, use the latter two as the paper sources and
+   attach root bibliographic metadata only to the primary paper.
 2. Extract evidence:
 
    ```bash
-   python3 "$SKILL_ROOT/scripts/pdf_evidence.py" \
+   python3 /skills/weekly-skill/scripts/pdf_evidence.py \
      --case /input/case.json --task /input/task.md --out /app/work/evidence
    ```
 
@@ -39,15 +42,23 @@ identity and experimental scope separate across papers.
    Run the bundled deterministic query engine on the exported graph:
 
    ```bash
-   python3 "$SKILL_ROOT/scripts/query_graph.py" \
+   python3 /skills/weekly-skill/scripts/query_graph.py \
      --graph /app/work/graph.json \
      --queries /app/work/queries.json \
      --out /app/work/query-results.json
    ```
 
    Copy the executed `query-results.json` into the result's `queries` field and
-   retain the query specification and evidence. Do not report an unsupported
-   query as a successful fact.
+   retain the query specification and evidence. Include at least one entity
+   query, one relation query, and one provenance or cross-paper comparison
+   query. Do not report an unsupported query as a successful fact.
+
+   Render an inspectable, editable preview from the same exported graph:
+
+   ```bash
+   python3 /skills/weekly-skill/scripts/render_graph.py \
+     --graph /app/work/graph.json --out /app/output/graph-preview.svg
+   ```
 
 ## Outputs
 
@@ -66,6 +77,11 @@ Write `/app/output/result.json` with all original contract fields, plus:
 
 Also write `nodes.jsonl`, `edges.jsonl`, `graph.json`, and `queries.json`.
 Every substantial node and edge needs at least one independent source locator.
+Record `graph-preview.svg` under `preview_files`; it must be rendered from the
+actual graph, never drawn from memory.
+For every query retain `query_id`, `kind`, `query`, `status`, returned node/edge
+ids, and supporting evidence. Use `paragraph_id` for JATS/JSON sources; set
+`page: null` rather than inventing page numbers.
 
 ## Cross-paper rules
 
@@ -85,6 +101,27 @@ Every substantial node and edge needs at least one independent source locator.
 
 Read [references/evidence-contract.md](references/evidence-contract.md) before
 finalizing provenance.
+
+## Completion contract
+
+- Start `/app/output/result.json` from the extractor's
+  `result-skeleton.json` and preserve every live-contract field.
+- Respect the 64-request, 900-second, 16K-response budget. Persist graph JSONL
+  incrementally and keep large evidence in locators/sidecars without overflowing
+  one response.
+- Keep only evidence-supported nodes and edges; every edge must resolve to a
+  real node and retain a source locator.
+- Run the query helper for at least three real queries, then validate with the
+  live case and result paths and resolve every reported error:
+
+  ```bash
+  python3 /skills/weekly-skill/scripts/validate_result.py \
+    --case /input/case.json \
+    --result /app/output/result.json \
+    --skill-root /skills/weekly-skill \
+    --profile graph \
+    --report /app/output/validation.json
+  ```
 
 ## Example (illustrative only)
 
