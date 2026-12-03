@@ -36,6 +36,11 @@ After the Agent has completed and verified every required product, update
 `status` to `success`; retain `partial` or `unable` only when a real unresolved
 gap remains and name that gap in `uncertainty` or `status_reason`.
 
+If `case-finalizer-error.json` exists, the deterministic pass encountered an
+exception but still preserved a contract-complete `result.json`. Read the error
+report and continue manually; never delete the preserved result or pretend the
+failed stage succeeded.
+
 ## Artifact map
 
 | Profile | Baseline artifacts |

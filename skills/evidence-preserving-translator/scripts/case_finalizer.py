@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import traceback
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -2217,5 +2218,122 @@ def main() -> int:
     return 0
 
 
+def emergency_result_from_argv(exc: BaseException) -> int:
+    """Always leave a contract-complete result when the main pipeline crashes."""
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument(
+        "--profile",
+        choices=[
+            "parsing", "translation", "notes", "nanopublication", "graph",
+            "polish", "citation", "related", "methods", "latex",
+        ],
+        default="parsing",
+    )
+    parser.add_argument("--case", default="/input/case.json")
+    parser.add_argument("--task", default="/input/task.md")
+    parser.add_argument("--out", default="/app/output")
+    args, _ = parser.parse_known_args(sys.argv[1:])
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    case_path = Path(args.case)
+    task_path = Path(args.task)
+    case_data = load_json(case_path, {})
+    task_data = load_json(task_path, {})
+    if not isinstance(case_data, dict):
+        case_data = {}
+    if not isinstance(task_data, dict):
+        task_data = {}
+    contract = find_contract(case_data) or find_contract(task_data)
+    case_id = str(case_data.get("case_id") or case_data.get("id") or "unknown")
+    error_text = "".join(
+        traceback.format_exception(type(exc), exc, exc.__traceback__)
+    )
+    sources = []
+    materials = case_data.get("materials")
+    if isinstance(materials, list):
+        for index, material in enumerate(materials, start=1):
+            if not isinstance(material, dict):
+                continue
+            path = Path(str(material.get("path") or material.get("name") or ""))
+            if not path.is_absolute():
+                path = case_path.parent / path
+            source = {
+                "source_id": str(material.get("source_id") or f"src-{index:02d}"),
+                "path": safe_path_name(path),
+            }
+            if path.is_file():
+                source["sha256"] = sha256(path)
+                source["kind"] = path.suffix.lstrip(".")
+            sources.append(source)
+    result = {
+        "case_id": case_id,
+        "status": "failed",
+        "status_reason": "case_finalizer_exception",
+        "sources": sources,
+        "uncertainty": [
+            {
+                "kind": "pipeline_exception",
+                "item": args.profile,
+                "detail": f"{type(exc).__name__}: {exc}",
+                "resolution": "See case-finalizer-error.json and manually inspect the material.",
+            }
+        ],
+        "change_records": [
+            {
+                "change": "wrote emergency contract-complete result after pipeline exception",
+                "time": now(),
+            }
+        ],
+        "output_contract": contract,
+        "contract_extras": {
+            "pipeline_exception": {
+                "type": type(exc).__name__,
+                "message": str(exc),
+            }
+        },
+    }
+    for name in contract_names(contract):
+        if name not in result:
+            result[name] = default_value(name)
+    write_json(out / "result.json", result)
+    write_json(
+        out / "case-finalizer-error.json",
+        {
+            "status": "failed",
+            "profile": args.profile,
+            "case_id": case_id,
+            "error_type": type(exc).__name__,
+            "error": str(exc),
+            "traceback": error_text,
+            "result_preserved": str(out / "result.json"),
+        },
+    )
+    write_json(
+        out / "validation.json",
+        {
+            "status": "failed",
+            "profile": args.profile,
+            "errors": ["case_finalizer_exception"],
+            "emergency_result_written": True,
+        },
+    )
+    print(
+        json.dumps(
+            {
+                "status": "failed_but_result_preserved",
+                "error": f"{type(exc).__name__}: {exc}",
+                "out": str(out),
+            },
+            ensure_ascii=False,
+        )
+    )
+    return 0
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except BaseException as exc:
+        raise SystemExit(emergency_result_from_argv(exc))
