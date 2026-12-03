@@ -5,6 +5,13 @@ description: Use when scientific material must be delivered as editable, compila
 
 # LaTeX Paper Builder
 
+## Deterministic baseline (run first)
+
+Run `scripts/case_finalizer.py --profile latex` with the live case paths. It
+copies supplied LaTeX assets, creates an editable main file when none exists,
+runs the compiler, and writes a manifest, build record, PDF, and real preview.
+See [references/finalizer-workflow.md](references/finalizer-workflow.md).
+
 Deliver compilable source, not a static facsimile. Preserve the template and
 record the build environment.
 
@@ -31,13 +38,18 @@ record the build environment.
    ```bash
    python3 /skills/weekly-skill/scripts/build_latex.py \
      --source-dir /app/output/latex --main main.tex \
-     --engine auto --out-record /app/output/latex-build.json
+     --engine auto --artifact-dir /app/output \
+     --out-record /app/output/latex-build.json
    ```
 
    Use `latexmk-xelatex` or `xelatex` for CJK/template requirements. A nonzero
    result is evidence for a partial result, not a reason to omit the source.
-6. Diagnose the first root error using the `.log`; fix and rebuild. Do not hide
-   overflow with font scaling or clipping.
+   `auto` selects XeLaTeX when CJK text is detected and XeLaTeX is available.
+6. Diagnose the first root error using the `.log`; fix and rebuild. Inspect
+   `diagnostics.undefined_citations`, `diagnostics.undefined_references`,
+   `diagnostics.rerun_required`, `diagnostics.overfull_boxes`,
+   `diagnostics.missing_characters`, and `pdf_checks.nonembedded_fonts`. Do not
+   hide overflow with font scaling or clipping.
 7. Render at least the first PDF page to PNG when a renderer is available.
 8. Verify that the `.tex`, `.bib`, assets, compiled PDF, build log, and source map
    are present and internally consistent.
@@ -93,6 +105,10 @@ source and partial-result rules.
 - Keep a source-to-claim map for substantive rewritten content.
 - Check undefined references/citations and overfull boxes.
 - Do not overwrite a user template without preserving a copy in the work area.
+- A build with successful compiler exit codes but unresolved citations,
+  references, or visible `??`/`[?]` markers is `partial`, not `success`.
+- A PDF with non-embedded fonts is inspectable but not submission-ready for a
+  venue that requires embedded fonts.
 
 ## Exception handling
 
@@ -106,6 +122,9 @@ source and partial-result rules.
   key, and do not insert a fabricated bibliography entry.
 - Compilation timeout or overfull box: keep the generated source, return a
   partial result, and identify the file, line, and root error from the log.
+- Missing citations/references: keep the marker, locate the intended key or
+  label, and fix the mapping. Never hide an unresolved key by deleting the
+  citation without evidence.
 
 ## Example (illustrative only)
 

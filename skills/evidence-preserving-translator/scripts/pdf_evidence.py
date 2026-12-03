@@ -235,6 +235,90 @@ def contract_field_default(contract: Any, field: str) -> Any:
     return None
 
 
+def contract_evidence_value(field: str, docs: list[dict[str, Any]]) -> Any:
+    """Fill evidence-bearing contract keys from already extracted structures."""
+    key = field.strip().lower()
+    aliases = {
+        "sections": "sections",
+        "section_structure": "sections",
+        "document_sections": "sections",
+        "tables": "tables",
+        "figures": "figures",
+        "formulas": "formulas",
+        "equations": "formulas",
+        "references": "references",
+        "bibliography": "references",
+        "footnotes": "footnotes",
+    }
+    for prefix in (
+        "document_", "parsed_", "source_", "extracted_", "paper_",
+    ):
+        if key.startswith(prefix):
+            trimmed = key[len(prefix) :]
+            if trimmed in aliases:
+                key = trimmed
+                break
+    collection = aliases.get(key)
+    if collection:
+        return [
+            item
+            for doc in docs
+            for item in doc.get(collection, [])
+            if isinstance(item, dict)
+        ]
+    if key in {"document_metadata", "paper_metadata", "metadata", "paper_info"}:
+        rows = []
+        for doc in docs:
+            rows.append(
+                {
+                    "source_id": doc.get("source_id"),
+                    "title": doc.get("title_guess"),
+                    "kind": doc.get("kind"),
+                    "status": doc.get("status"),
+                    "reader": doc.get("reader"),
+                    "page_count": len(doc.get("pages", [])),
+                    "locator": "source metadata",
+                }
+            )
+        return rows[0] if len(rows) == 1 else rows
+    if key in {"coverage", "coverage_summary", "parse_coverage"}:
+        return {
+            "sources": len(docs),
+            "readable_sources": sum(
+                1 for doc in docs if doc.get("status") in {"success", "partial"}
+            ),
+            "failed_sources": sum(
+                1 for doc in docs if doc.get("status") == "failed"
+            ),
+            "pages": sum(len(doc.get("pages", [])) for doc in docs),
+            "sections": sum(len(doc.get("sections", [])) for doc in docs),
+            "tables": sum(len(doc.get("tables", [])) for doc in docs),
+            "figures": sum(len(doc.get("figures", [])) for doc in docs),
+            "formulas": sum(len(doc.get("formulas", [])) for doc in docs),
+        }
+    if key in {"evidence_map", "source_map", "citation_map"}:
+        rows = []
+        for doc in docs:
+            for section in doc.get("sections", []):
+                rows.append(
+                    {
+                        "claim_id": section.get("section_id"),
+                        "text": section.get("title"),
+                        "source_id": section.get("source_id"),
+                        "page": section.get("page"),
+                        "block_id": section.get("block_id"),
+                        "locator": (
+                            f"page {section.get('page')}, "
+                            f"block {section.get('block_id')}"
+                            if section.get("page") and section.get("block_id")
+                            else None
+                        ),
+                    }
+                )
+        return rows
+    return None
+
+
 def discover_inputs(
     case_path: Path, case_data: Any, excluded_root: Path | None = None
 ) -> list[Path]:
@@ -1502,7 +1586,12 @@ def build_contract_skeleton(
     }
     for name in names:
         if name not in skeleton:
-            skeleton[name] = contract_field_default(contract, name)
+            extracted = contract_evidence_value(name, docs)
+            skeleton[name] = (
+                extracted
+                if extracted is not None
+                else contract_field_default(contract, name)
+            )
     return skeleton
 
 

@@ -5,6 +5,13 @@ description: Use when citations or reference lists must be inserted, reordered, 
 
 # Citation Reference Manager
 
+## Deterministic baseline (run first)
+
+Run `scripts/case_finalizer.py --profile citation` with the live case paths. It
+audits local manuscripts against bibliography files and writes `citations.json`,
+renumber records, duplicate candidates, and claim-context mappings. See
+[references/finalizer-workflow.md](references/finalizer-workflow.md).
+
 Make every in-text citation point to a real, correctly described reference and
 the sentence it supports.
 

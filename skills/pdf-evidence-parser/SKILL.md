@@ -5,6 +5,14 @@ description: Use when a scientific PDF, OCR text, or paper corpus must be parsed
 
 # PDF Evidence Parser
 
+## Deterministic baseline (run first)
+
+Run `scripts/case_finalizer.py --profile parsing` with the live case paths before
+answering. It fills all runtime contract keys from extracted evidence, writes
+`document-structure.json`, and never leaves structural fields as `null`. Then
+inspect and refine the result. See
+[references/finalizer-workflow.md](references/finalizer-workflow.md).
+
 Turn the actual PDF into a traceable evidence layer before answering. Optimize
 for complete text, correct reading order, explicit structure, and honest gaps.
 

@@ -5,6 +5,14 @@ description: Use when translating scientific papers or manuscript sections into 
 
 # Evidence-Preserving Translator
 
+## Deterministic baseline (run first)
+
+Run `scripts/case_finalizer.py --profile translation` with the live case paths.
+It writes locator-bearing bilingual rows, protected-token inventories, glossary
+candidates, and `bilingual.jsonl`. Rows marked `untranslated` must then be
+translated. See
+[references/finalizer-workflow.md](references/finalizer-workflow.md).
+
 Translate only from the actual source. Optimize for terminology consistency,
 complete coverage, and paragraph-level auditability rather than fluent rewriting.
 

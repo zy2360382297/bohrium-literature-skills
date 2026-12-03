@@ -5,6 +5,14 @@ description: Use when academic prose needs grammar, register, terminology, trans
 
 # Academic Language Polisher
 
+## Deterministic baseline (run first)
+
+Run `scripts/case_finalizer.py --profile polish` with the live case paths. It
+writes a conservative `revised.md`, a complete result skeleton, protected-token
+counts, and an explicit edit log. Replace no-change baselines only with
+evidence-safe edits. See
+[references/finalizer-workflow.md](references/finalizer-workflow.md).
+
 Improve language without changing the science. Treat every substantive
 alteration as a reviewable edit.
 
@@ -21,7 +29,9 @@ alteration as a reviewable edit.
 
 3. Preserve a verbatim source text. Align revisions to paragraph or block ids.
 4. Build a protected inventory of numbers, units, symbols, citations, figure and
-   table references, negation, modality, quantifiers, and hedging.
+   table references, negation, modality, quantifiers, and hedging. Apply the
+   minimum-edit order and genre defaults in
+   [references/style-profiles.md](references/style-profiles.md).
 5. Make the smallest edit that fixes the diagnosed issue. Do not remove a
    limitation, strengthen a correlation into causation, change a comparison
    direction, or replace terminology without evidence.
@@ -61,6 +71,24 @@ when a requested edit cannot be made safely.
 - Missing style guide: follow the task's examples; otherwise make conservative
   edits and disclose the convention used.
 - Source unreadable: return a partial result with exact missing locations.
+
+## Meaning-preservation audit
+
+After writing the revised text and edit ledger, run:
+
+```bash
+python3 /skills/weekly-skill/scripts/audit_polish.py \
+  --source /app/work/source.txt \
+  --result /app/output/result.json \
+  --glossary /app/work/glossary.json \
+  --out /app/output/polish-audit.json
+```
+
+Resolve every protected-content error before the general validator. A removal
+or addition in the number, citation, reference, or negation multisets requires a
+restored token or a documented task-authorized change. Review claim-strength and
+glossary warnings explicitly; do not treat `associated` and `causes`, or
+`may` and `will`, as interchangeable.
 
 Read [references/evidence-contract.md](references/evidence-contract.md) for
 result and provenance rules.

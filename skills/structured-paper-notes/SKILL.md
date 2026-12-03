@@ -5,6 +5,13 @@ description: Use when turning scientific papers into summaries, paper cards, sec
 
 # Structured Paper Notes
 
+## Deterministic baseline (run first)
+
+Run `scripts/case_finalizer.py --profile notes` with the live case paths. It
+writes a locator-bearing paper card, section notes, and evidence map before any
+higher-level synthesis. See
+[references/finalizer-workflow.md](references/finalizer-workflow.md).
+
 Follow the paper's own argument instead of applying a generic abstract template.
 Record provenance before summarizing.
 

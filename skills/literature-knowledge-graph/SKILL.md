@@ -5,6 +5,13 @@ description: Use when building or querying a scientific knowledge graph from pap
 
 # Literature Knowledge Graph
 
+## Deterministic baseline (run first)
+
+Run `scripts/case_finalizer.py --profile graph` with the live case paths. It
+writes evidence-bound nodes, edges, executed queries, graph statistics, and a
+dangling-edge check before any alias or semantic relation merge. See
+[references/finalizer-workflow.md](references/finalizer-workflow.md).
+
 Build only nodes and edges supported by the supplied corpus. Keep source
 identity and experimental scope separate across papers.
 

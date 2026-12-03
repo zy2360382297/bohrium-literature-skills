@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -29,6 +30,150 @@ def tool_version(command: str, args: list[str] | None = None) -> str | None:
         return text[0] if text else executable
     except Exception:
         return executable
+
+
+def optional_command(command: str, arguments: list[str], cwd: Path) -> dict:
+    executable = shutil.which(command)
+    if not executable:
+        return {
+            "tool": command,
+            "available": False,
+            "exit_code": None,
+            "stdout": "",
+            "stderr": "",
+        }
+    try:
+        result = subprocess.run(
+            [executable, *arguments],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        return {
+            "tool": command,
+            "available": True,
+            "exit_code": result.returncode,
+            "stdout": result.stdout or "",
+            "stderr": result.stderr or "",
+        }
+    except Exception as exc:
+        return {
+            "tool": command,
+            "available": True,
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": f"{type(exc).__name__}: {exc}",
+        }
+
+
+def log_diagnostics(log_path: Path) -> dict:
+    if not log_path.exists():
+        return {
+            "log_present": False,
+            "undefined_citations": [],
+            "undefined_references": [],
+            "rerun_required": [],
+            "overfull_boxes": [],
+            "underfull_boxes": [],
+            "missing_characters": [],
+        }
+    lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    undefined_citations: list[str] = []
+    undefined_references: list[str] = []
+    rerun_required: list[str] = []
+    overfull_boxes: list[str] = []
+    underfull_boxes: list[str] = []
+    missing_characters: list[str] = []
+    for line in lines:
+        citation = re.search(r"Citation [`']([^']+)' .*undefined", line)
+        if citation:
+            undefined_citations.append(citation.group(1))
+        reference = re.search(r"Reference [`']([^']+)' .*undefined", line)
+        if reference:
+            undefined_references.append(reference.group(1))
+        if "Rerun to get" in line or "Label(s) may have changed" in line:
+            rerun_required.append(line.strip())
+        if "Overfull \\hbox" in line or "Overfull \\vbox" in line:
+            overfull_boxes.append(line.strip())
+        if "Underfull \\hbox" in line or "Underfull \\vbox" in line:
+            underfull_boxes.append(line.strip())
+        if "Missing character:" in line:
+            missing_characters.append(line.strip())
+    return {
+        "log_present": True,
+        "undefined_citations": sorted(set(undefined_citations)),
+        "undefined_references": sorted(set(undefined_references)),
+        "rerun_required": rerun_required[-10:],
+        "overfull_boxes": overfull_boxes[-20:],
+        "underfull_boxes": underfull_boxes[-20:],
+        "missing_characters": missing_characters[-20:],
+    }
+
+
+def pdf_checks(pdf_path: Path) -> dict:
+    checks = {
+        "pdfinfo": optional_command("pdfinfo", [str(pdf_path)], pdf_path.parent),
+        "pdffonts": optional_command("pdffonts", [str(pdf_path)], pdf_path.parent),
+        "pdftotext": optional_command(
+            "pdftotext", [str(pdf_path), "-"], pdf_path.parent
+        ),
+    }
+    pages: int | None = None
+    info = checks["pdfinfo"]
+    if info["available"] and info["exit_code"] == 0:
+        match = re.search(r"^Pages:\s+(\d+)", info["stdout"], re.MULTILINE)
+        if match:
+            pages = int(match.group(1))
+
+    font_rows = []
+    fonts = checks["pdffonts"]
+    if fonts["available"] and fonts["exit_code"] == 0:
+        for line in fonts["stdout"].splitlines():
+            match = re.search(
+                r"\s+(yes|no)\s+(yes|no)\s+(yes|no)\s+\d+\s+\d+\s*$",
+                line,
+                re.IGNORECASE,
+            )
+            if match:
+                font_rows.append(
+                    {
+                        "line": line.strip(),
+                        "embedded": match.group(1).lower() == "yes",
+                        "subset": match.group(2).lower() == "yes",
+                        "unicode": match.group(3).lower() == "yes",
+                    }
+                )
+    nonembedded = [row["line"] for row in font_rows if not row["embedded"]]
+
+    text = checks["pdftotext"]
+    text_value = text["stdout"] if text["available"] and text["exit_code"] == 0 else ""
+    return {
+        "pages": pages,
+        "size_bytes": pdf_path.stat().st_size if pdf_path.exists() else None,
+        "font_rows": len(font_rows),
+        "nonembedded_fonts": nonembedded,
+        "undefined_reference_markers": text_value.count("??"),
+        "undefined_citation_markers": text_value.count("[?]"),
+        "tools": {
+            key: {
+                "available": value["available"],
+                "exit_code": value["exit_code"],
+                "stderr_tail": value["stderr"][-1000:],
+            }
+            for key, value in checks.items()
+        },
+        "text_tail": text_value[-4000:],
+    }
+
+
+def source_needs_cjk(path: Path) -> bool:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return any(
+        "\u3400" <= character <= "\u9fff" or "\u3040" <= character <= "\u30ff"
+        for character in text
+    )
 
 
 def run(command: list[str], cwd: Path, timeout: int) -> dict:
@@ -119,6 +264,10 @@ def main() -> int:
     )
     parser.add_argument("--timeout", type=int, default=120)
     parser.add_argument(
+        "--artifact-dir",
+        help="Optional directory for the final PDF and real first-page preview.",
+    )
+    parser.add_argument(
         "--fail-on-error",
         action="store_true",
         help="Return nonzero when the build does not produce a current PDF.",
@@ -138,11 +287,18 @@ def main() -> int:
     xelatex = shutil.which("xelatex")
     lualatex = shutil.which("lualatex")
     if engine == "auto":
-        engine = (
-            "latexmk"
-            if latexmk
-            else ("xelatex" if xelatex else ("lualatex" if lualatex else ("pdflatex" if pdflatex else "")))
-        )
+        if source_needs_cjk(main_tex) and latexmk and xelatex:
+            engine = "latexmk-xelatex"
+        elif latexmk:
+            engine = "latexmk"
+        elif xelatex:
+            engine = "xelatex"
+        elif lualatex:
+            engine = "lualatex"
+        elif pdflatex:
+            engine = "pdflatex"
+        else:
+            engine = ""
     elif engine == "latexmk" and not latexmk:
         engine = ""
     elif engine == "latexmk-xelatex" and not (latexmk and xelatex):
@@ -157,6 +313,27 @@ def main() -> int:
         record = {
             "status": "failed",
             "reason": "no supported LaTeX compiler found",
+            "first_error": None,
+            "warnings": ["no_supported_latex_compiler"],
+            "diagnostics": {
+                "log_present": False,
+                "undefined_citations": [],
+                "undefined_references": [],
+                "rerun_required": [],
+                "overfull_boxes": [],
+                "underfull_boxes": [],
+                "missing_characters": [],
+            },
+            "pdf_checks": {
+                "pages": None,
+                "size_bytes": None,
+                "font_rows": 0,
+                "nonembedded_fonts": [],
+                "undefined_reference_markers": None,
+                "undefined_citation_markers": None,
+                "tools": {},
+                "text_tail": "",
+            },
             "tools": {
                 "latexmk": latexmk,
                 "pdflatex": pdflatex,
@@ -232,19 +409,77 @@ def main() -> int:
     preview_path = source / "preview" / "page-001.png"
     rendered_preview = render_preview(pdf_path, preview_path) if pdf_path.exists() else None
 
-    success = (
+    compiled = (
         pdf_path.exists()
         and bool(commands)
         and all(command["exit_code"] == 0 for command in commands)
     )
+    diagnostics = log_diagnostics(log_path)
+    checks = pdf_checks(pdf_path) if pdf_path.exists() else {
+        "pages": None,
+        "size_bytes": None,
+        "font_rows": 0,
+        "nonembedded_fonts": [],
+        "undefined_reference_markers": None,
+        "undefined_citation_markers": None,
+        "tools": {},
+        "text_tail": "",
+    }
+    warnings: list[str] = []
+    if diagnostics["undefined_citations"]:
+        warnings.append("undefined_citations")
+    if diagnostics["undefined_references"]:
+        warnings.append("undefined_references")
+    if diagnostics["rerun_required"]:
+        warnings.append("rerun_required")
+    if diagnostics["overfull_boxes"]:
+        warnings.append("overfull_boxes")
+    if diagnostics["missing_characters"]:
+        warnings.append("missing_characters")
+    if checks["nonembedded_fonts"]:
+        warnings.append("nonembedded_fonts")
+    if checks["undefined_reference_markers"]:
+        warnings.append("undefined_reference_markers_in_pdf_text")
+    if checks["undefined_citation_markers"]:
+        warnings.append("undefined_citation_markers_in_pdf_text")
+    unresolved = bool(
+        diagnostics["undefined_citations"]
+        or diagnostics["undefined_references"]
+        or checks["undefined_reference_markers"]
+        or checks["undefined_citation_markers"]
+    )
+
+    artifact_pdf = None
+    artifact_preview = None
+    if args.artifact_dir and pdf_path.exists():
+        artifact_root = Path(args.artifact_dir).resolve()
+        artifact_root.mkdir(parents=True, exist_ok=True)
+        artifact_pdf_path = artifact_root / "main.pdf"
+        shutil.copy2(pdf_path, artifact_pdf_path)
+        artifact_pdf = str(artifact_pdf_path)
+        if rendered_preview:
+            artifact_preview_path = artifact_root / "preview" / "page-001.png"
+            artifact_preview_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(rendered_preview, artifact_preview_path)
+            artifact_preview = str(artifact_preview_path)
+
     record = {
-        "status": "success" if success else "failed",
+        "status": (
+            "success"
+            if compiled and not unresolved
+            else ("partial" if compiled else "failed")
+        ),
         "engine": engine,
         "source_dir": str(source),
         "main_tex": str(main_tex),
         "pdf": str(pdf_path) if pdf_path.exists() else None,
         "preview": rendered_preview,
+        "artifact_pdf": artifact_pdf,
+        "artifact_preview": artifact_preview,
         "first_error": first_error or None,
+        "warnings": warnings,
+        "diagnostics": diagnostics,
+        "pdf_checks": checks,
         "tools": {
             "latexmk": latexmk,
             "pdflatex": pdflatex,
@@ -269,8 +504,25 @@ def main() -> int:
     out_record.write_text(
         json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-    print(json.dumps({k: record[k] for k in ("status", "engine", "pdf", "preview", "first_error")}, ensure_ascii=False))
-    return 0 if success or not args.fail_on_error else 1
+    print(
+        json.dumps(
+            {
+                key: record[key]
+                for key in (
+                    "status",
+                    "engine",
+                    "pdf",
+                    "preview",
+                    "artifact_pdf",
+                    "artifact_preview",
+                    "first_error",
+                    "warnings",
+                )
+            },
+            ensure_ascii=False,
+        )
+    )
+    return 0 if record["status"] != "failed" or not args.fail_on_error else 1
 
 
 if __name__ == "__main__":

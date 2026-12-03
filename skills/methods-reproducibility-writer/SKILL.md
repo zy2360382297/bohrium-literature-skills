@@ -5,6 +5,14 @@ description: Use when writing methods or experiments from papers, protocols, log
 
 # Methods Reproducibility Writer
 
+## Deterministic baseline (run first)
+
+Run `scripts/case_finalizer.py --profile methods` with the live case paths. It
+inventories configs, logs, and commands, then writes `methods.md`,
+`hyperparameters.json`, and `config-check.json`. Replace placeholders only with
+source-backed facts. See
+[references/finalizer-workflow.md](references/finalizer-workflow.md).
+
 Write an exact, executable account of what was done. Capture absence as a fact.
 
 ## Workflow
