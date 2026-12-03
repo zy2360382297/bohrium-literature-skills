@@ -22,11 +22,19 @@ The command:
 5. writes a valid baseline `/app/output/result.json`;
 6. writes real topic artifacts under `/app/output`;
 7. records what was written in `/app/output/case-finalizer.json`.
+8. writes cross-topic semantic evidence to `semantic-packet.json`,
+   `claims.json`, `answers.json`, `preserved-facts.json`,
+   `consistency-audit.json`, and `section-plan.json`.
 
 The generated baseline is a starting point, not a fabricated complete result.
 Inspect `uncertainty`, `translation_status`, `status`, and quality flags. Replace
 untranslated or no-change placeholders only when the source supports the edit.
 Keep `partial` or `unable` when the material cannot support the requested item.
+The deterministic baseline intentionally remains `partial` for semantic tasks;
+do not stop merely because the command exits zero or all contract keys exist.
+After the Agent has completed and verified every required product, update
+`status` to `success`; retain `partial` or `unable` only when a real unresolved
+gap remains and name that gap in `uncertainty` or `status_reason`.
 
 ## Artifact map
 
@@ -46,3 +54,6 @@ Keep `partial` or `unable` when the material cannot support the requested item.
 After modification, run the profile validator and retain its report. Do not
 delete the deterministic artifacts merely because semantic editing is also
 performed.
+
+See [scorecard.md](scorecard.md) for the rubric-to-artifact mapping used in the
+final package audit.

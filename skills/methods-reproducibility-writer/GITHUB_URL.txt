@@ -1,2 +1,2 @@
 https://github.com/zy2360382297/bohrium-literature-skills/tree/main/skills/methods-reproducibility-writer
-skills/methods-reproducibility-writer
+SKILL.md

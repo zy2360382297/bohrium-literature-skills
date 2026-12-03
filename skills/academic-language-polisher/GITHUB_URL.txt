@@ -1,2 +1,2 @@
 https://github.com/zy2360382297/bohrium-literature-skills/tree/main/skills/academic-language-polisher
-skills/academic-language-polisher
+SKILL.md

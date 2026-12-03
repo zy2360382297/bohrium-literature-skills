@@ -1,2 +1,2 @@
 https://github.com/zy2360382297/bohrium-literature-skills/tree/main/skills/pdf-evidence-parser
-skills/pdf-evidence-parser
+SKILL.md

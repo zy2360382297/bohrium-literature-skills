@@ -1,2 +1,2 @@
 https://github.com/zy2360382297/bohrium-literature-skills/tree/main/skills/latex-paper-builder
-skills/latex-paper-builder
+SKILL.md
