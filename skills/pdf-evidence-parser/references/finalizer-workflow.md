@@ -11,6 +11,12 @@ python3 /skills/weekly-skill/scripts/case_finalizer.py \
   --out /app/output
 ```
 
+For model-first workflows, run the finalizer only after the substantive result
+exists, using `--skip-extract --preserve-status`. In that mode it fills missing
+contract fields and missing artifacts without overwriting existing files or an
+Agent-confirmed status. The task-specific `SKILL.md` is authoritative about
+whether the finalizer runs before or after semantic work.
+
 The command:
 
 1. runs `pdf_evidence.py` unless `/app/work/evidence/document.json` already

@@ -1,13 +1,13 @@
 # Structured Paper Notes
 
-Run:
+After completing the substantive work, run the additive post-processing pass:
 
 ```bash
 python3 /skills/weekly-skill/scripts/case_finalizer.py \
-  --profile notes --case /input/case.json --task /input/task.md \
+  --profile notes --skip-extract --preserve-status --case /input/case.json --task /input/task.md \
   --work /app/work --out /app/output
 ```
 
-The baseline writes `paper-card.json` and `section-notes.json`, each tied to
+The additive post-processing pass writes `paper-card.json` and `section-notes.json`, each tied to
 source spans. Unknown or absent conclusions remain explicit. Validate with
 `--profile notes`. Version: 2.0.

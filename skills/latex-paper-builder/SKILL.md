@@ -1,16 +1,9 @@
 ---
 name: latex-paper-builder
-description: Use when scientific material must be delivered as editable, compilable LaTeX, especially for template migration, equations, tables, bibliographies, multi-pass builds, log diagnosis, rendering verification, or reproducible source and PDF delivery.
+description: Use when source materials must become an editable LaTeX manuscript that is compiled, debugged, and verified for references, layout, and reproducibility, including template migration, formulas, tables, citations, BibTeX, multi-pass builds, log diagnosis, PDF previews, or delivery of compilable source.
 ---
 
 # LaTeX Paper Builder
-
-## Deterministic baseline (run first)
-
-Run `scripts/case_finalizer.py --profile latex` with the live case paths. It
-copies supplied LaTeX assets, creates an editable main file when none exists,
-runs the compiler, and writes a manifest, build record, PDF, and real preview.
-See [references/finalizer-workflow.md](references/finalizer-workflow.md).
 
 Deliver compilable source, not a static facsimile. Preserve the template and
 record the build environment.
@@ -23,7 +16,7 @@ record the build environment.
 2. Extract supplied PDF/text evidence:
 
    ```bash
-   python3 /skills/weekly-skill/scripts/pdf_evidence.py \
+   python3 "/skills/weekly-skill/scripts/pdf_evidence.py" \
      --case /input/case.json --task /input/task.md --out /app/work/evidence
    ```
 
@@ -31,25 +24,11 @@ record the build environment.
    location. Preserve its class, bibliography style, fonts, and required fields.
 4. Adapt content with source-linked edits. Protect equations, numbers, units,
    citations, labels, and figure/table mappings.
-5. Compile using the bundled helper and the declared engine. It supports
-   `latexmk`, `latexmk-xelatex`, `pdflatex`, `xelatex`, and `lualatex`, records
-   every command and exit code, and keeps a failed build inspectable:
-
-   ```bash
-   python3 /skills/weekly-skill/scripts/build_latex.py \
-     --source-dir /app/output/latex --main main.tex \
-     --engine auto --artifact-dir /app/output \
-     --out-record /app/output/latex-build.json
-   ```
-
-   Use `latexmk-xelatex` or `xelatex` for CJK/template requirements. A nonzero
-   result is evidence for a partial result, not a reason to omit the source.
-   `auto` selects XeLaTeX when CJK text is detected and XeLaTeX is available.
-6. Diagnose the first root error using the `.log`; fix and rebuild. Inspect
-   `diagnostics.undefined_citations`, `diagnostics.undefined_references`,
-   `diagnostics.rerun_required`, `diagnostics.overfull_boxes`,
-   `diagnostics.missing_characters`, and `pdf_checks.nonembedded_fonts`. Do not
-   hide overflow with font scaling or clipping.
+5. Compile using the declared engine. When absent, try `latexmk -pdf`, then
+   `pdflatex` plus `bibtex`/`biber` plus two more LaTeX passes. Record each
+   command and exit code.
+6. Diagnose the first root error using the `.log`; fix and rebuild. Do not hide
+   overflow with font scaling or clipping.
 7. Render at least the first PDF page to PNG when a renderer is available.
 8. Verify that the `.tex`, `.bib`, assets, compiled PDF, build log, and source map
    are present and internally consistent.
@@ -78,26 +57,6 @@ under `/app/output/`. If compilation fails, retain source and logs, set
 Read [references/evidence-contract.md](references/evidence-contract.md) for
 source and partial-result rules.
 
-## Completion contract
-
-- Start `/app/output/result.json` from the extractor's
-  `result-skeleton.json` and preserve every live-contract field.
-- Respect the 64-request, 900-second, 16K-response budget. Persist source edits
-  and build logs continuously; do not paste the full manuscript into chat.
-- Deliver editable source plus a genuinely compiled PDF; a preview must be
-  rendered from that PDF rather than a mock image.
-- Run the validator with the live case and result paths, then resolve every
-  reported error:
-
-  ```bash
-  python3 /skills/weekly-skill/scripts/validate_result.py \
-    --case /input/case.json \
-    --result /app/output/result.json \
-    --skill-root /skills/weekly-skill \
-    --profile latex \
-    --report /app/output/validation.json
-  ```
-
 ## Safety and quality
 
 - Never claim compilation success without an actual zero exit code and PDF.
@@ -105,26 +64,6 @@ source and partial-result rules.
 - Keep a source-to-claim map for substantive rewritten content.
 - Check undefined references/citations and overfull boxes.
 - Do not overwrite a user template without preserving a copy in the work area.
-- A build with successful compiler exit codes but unresolved citations,
-  references, or visible `??`/`[?]` markers is `partial`, not `success`.
-- A PDF with non-embedded fonts is inspectable but not submission-ready for a
-  venue that requires embedded fonts.
-
-## Exception handling
-
-- Missing LaTeX engine: preserve source and attempt another declared engine; if
-  none exists, return `failed` with the missing executable named.
-- Missing package or font: quote the first package/font error from the log and
-  leave an explicit installation or fallback instruction.
-- Missing template asset: stop adapting the body until the required asset or a
-  documented safe substitute is available.
-- Unresolved citation/reference: retain the source marker, report the undefined
-  key, and do not insert a fabricated bibliography entry.
-- Compilation timeout or overfull box: keep the generated source, return a
-  partial result, and identify the file, line, and root error from the log.
-- Missing citations/references: keep the marker, locate the intended key or
-  label, and fix the mapping. Never hide an unresolved key by deleting the
-  citation without evidence.
 
 ## Example (illustrative only)
 
@@ -139,3 +78,10 @@ Illustrative record:
 ```
 
 This example does not claim a formal case was compiled.
+
+## Post-processing audit
+
+After producing source and a real PDF, run `case_finalizer.py --profile latex
+--skip-extract --preserve-status`. This fills only missing build-manifest fields
+and artifacts without replacing existing source, build records, or status. Run
+the validator afterward.

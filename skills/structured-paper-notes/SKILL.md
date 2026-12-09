@@ -1,16 +1,9 @@
 ---
 name: structured-paper-notes
-description: Use when turning scientific papers into summaries, paper cards, section notes, comparison records, or searchable knowledge notes, especially when claims, findings, limitations, and terminology must remain aligned with the paper's own chapters and source locations.
+description: Use when real papers must become chapter-aligned scientific paper cards and reusable notes with evidence at every key claim, including structured summaries, section notes, research-question or method or finding extraction, paper comparisons, searchable knowledge notes, or evidence-linked reading reports.
 ---
 
 # Structured Paper Notes
-
-## Deterministic baseline (run first)
-
-Run `scripts/case_finalizer.py --profile notes` with the live case paths. It
-writes a locator-bearing paper card, section notes, and evidence map before any
-higher-level synthesis. See
-[references/finalizer-workflow.md](references/finalizer-workflow.md).
 
 Follow the paper's own argument instead of applying a generic abstract template.
 Record provenance before summarizing.
@@ -22,7 +15,7 @@ Record provenance before summarizing.
 2. Run:
 
    ```bash
-   python3 /skills/weekly-skill/scripts/pdf_evidence.py \
+   python3 "/skills/weekly-skill/scripts/pdf_evidence.py" \
      --case /input/case.json --task /input/task.md --out /app/work/evidence
    ```
 
@@ -59,25 +52,6 @@ Never relabel a reconstructed page as an original PDF page.
 Read [references/evidence-contract.md](references/evidence-contract.md) before
 finalizing locators.
 
-## Completion contract
-
-- Start `/app/output/result.json` from the extractor's
-  `result-skeleton.json` and preserve every live-contract field.
-- Respect the 64-request, 900-second, 16K-response budget. Save a compact
-  partial note set early and expand in source order without repeating evidence.
-- Cover the requested paper scope with real notes, not a generic template.
-- Run the validator with the live case and result paths, then resolve every
-  reported error:
-
-  ```bash
-  python3 /skills/weekly-skill/scripts/validate_result.py \
-    --case /input/case.json \
-    --result /app/output/result.json \
-    --skill-root /skills/weekly-skill \
-    --profile notes \
-    --report /app/output/validation.json
-  ```
-
 ## Quality checks
 
 - The note sequence matches the paper's sections.
@@ -105,3 +79,10 @@ An illustrative note is:
 ```
 
 This example is not a formal case result.
+
+## Post-processing audit
+
+After drafting the paper card, section notes, and evidence map, run
+`case_finalizer.py --profile notes --skip-extract --preserve-status`. This
+additive pass fills only missing locator-bearing fields and artifacts, then run
+the notes validator.

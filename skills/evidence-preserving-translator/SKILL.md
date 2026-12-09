@@ -1,17 +1,9 @@
 ---
 name: evidence-preserving-translator
-description: Use when translating scientific papers or manuscript sections into another language, especially when terminology, paragraph alignment, citations, formulas, numbers, units, negation, qualifications, captions, or source locators must remain verifiable in bilingual output.
+description: Use when scientific papers must be translated into complete bilingual, paragraph-aligned output with locked terminology and source evidence, including titles, abstracts, body sections, captions, formulas, references, or long multi-page papers that require preservation of numbers, units, citations, negation, qualifications, and original locators.
 ---
 
 # Evidence-Preserving Translator
-
-## Deterministic baseline (run first)
-
-Run `scripts/case_finalizer.py --profile translation` with the live case paths.
-It writes locator-bearing bilingual rows, protected-token inventories, glossary
-candidates, and `bilingual.jsonl`. Rows marked `untranslated` must then be
-translated. See
-[references/finalizer-workflow.md](references/finalizer-workflow.md).
 
 Translate only from the actual source. Optimize for terminology consistency,
 complete coverage, and paragraph-level auditability rather than fluent rewriting.
@@ -24,7 +16,7 @@ complete coverage, and paragraph-level auditability rather than fluent rewriting
 2. Extract evidence with the bundled parser:
 
    ```bash
-   python3 /skills/weekly-skill/scripts/pdf_evidence.py \
+   python3 "/skills/weekly-skill/scripts/pdf_evidence.py" \
      --case /input/case.json --task /input/task.md --out /app/work/evidence
    ```
 
@@ -59,27 +51,6 @@ task defines different filenames. Use one JSON object per translated paragraph.
 Read [references/evidence-contract.md](references/evidence-contract.md) for
 locators and partial-result rules.
 
-## Completion contract
-
-- Start `/app/output/result.json` from the extractor's
-  `result-skeleton.json` and preserve every live-contract field.
-- Respect the 64-request, 900-second, 16K-response budget. Write a compact
-  partial result early; split translation work into semantic batches and do not
-  repeat unrelated source text.
-- Produce the complete requested translation; do not substitute a sample,
-  summary, or writing advice.
-- Run the validator with the live case and result paths, then resolve every
-  reported error:
-
-  ```bash
-  python3 /skills/weekly-skill/scripts/validate_result.py \
-    --case /input/case.json \
-    --result /app/output/result.json \
-    --skill-root /skills/weekly-skill \
-    --profile translation \
-    --report /app/output/validation.json
-  ```
-
 ## Translation checks
 
 Before completion:
@@ -107,8 +78,8 @@ Before completion:
 Input contract: `{"paragraphs":"array","glossary":"array"}`.
 
 ```bash
-python3 /skills/weekly-skill/scripts/pdf_evidence.py --case /input/case.json --task /input/task.md --out /app/work/evidence
-python3 /skills/weekly-skill/scripts/validate_result.py --case /input/case.json --result /app/output/result.json --skill-root /skills/weekly-skill --profile translation
+python3 scripts/pdf_evidence.py --case case.json --task task.md --out /app/work/evidence
+python3 scripts/validate_result.py --case case.json --result /app/output/result.json --skill-root .
 ```
 
 Illustrative bilingual row:
@@ -118,3 +89,10 @@ Illustrative bilingual row:
 ```
 
 This is a format example, not a formal case answer.
+
+## Post-processing audit
+
+After completing semantic translation, run `case_finalizer.py --profile
+translation --skip-extract --preserve-status`. This additive pass fills only
+missing contract fields and artifacts without replacing translated rows or an
+Agent-confirmed status. Then run the translation validator.

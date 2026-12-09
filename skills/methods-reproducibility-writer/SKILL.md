@@ -1,17 +1,9 @@
 ---
 name: methods-reproducibility-writer
-description: Use when writing methods or experiments from papers, protocols, logs, configs, code, or run records, especially when parameters, datasets, baselines, seeds, environments, commands, limitations, missing details, and source provenance must be reproducible.
+description: Use when methods and experiments sections must be drafted from source materials, logs, configurations, or code with parameter provenance and a runnable reproducibility checklist, including protocol reconstruction, parameter tables, dataset splits, baselines, seeds, environments, commands, limitations, and missing-detail audits.
 ---
 
 # Methods Reproducibility Writer
-
-## Deterministic baseline (run first)
-
-Run `scripts/case_finalizer.py --profile methods` with the live case paths. It
-inventories configs, logs, and commands, then writes `methods.md`,
-`hyperparameters.json`, and `config-check.json`. Replace placeholders only with
-source-backed facts. See
-[references/finalizer-workflow.md](references/finalizer-workflow.md).
 
 Write an exact, executable account of what was done. Capture absence as a fact.
 
@@ -22,19 +14,11 @@ Write an exact, executable account of what was done. Capture absence as a fact.
 2. Extract textual/PDF evidence:
 
    ```bash
-   python3 /skills/weekly-skill/scripts/pdf_evidence.py \
+   python3 "/skills/weekly-skill/scripts/pdf_evidence.py" \
      --case /input/case.json --task /input/task.md --out /app/work/evidence
    ```
 
-3. Inventory deterministic method facts from the actual configs, logs, and code:
-
-   ```bash
-   python3 /skills/weekly-skill/scripts/inventory_methods.py \
-     --case /input/case.json --out /app/work/methods-inventory.json
-   ```
-
-   Then inspect the cited lines. The inventory skips sensitive keys and never
-   treats a guessed value as reported. For every retained value record name,
+3. Inventory parameters by reading the actual files. For every value record name,
    value, unit, affects, source path, and exact locator.
 4. Separate data preparation, training/experiment execution, validation, testing,
    baselines, metrics, and statistical treatment.
@@ -78,26 +62,6 @@ Also write `methods.md`, `parameters.jsonl`, and
 Read [references/evidence-contract.md](references/evidence-contract.md) before
 finalizing source locators.
 
-## Completion contract
-
-- Start `/app/output/result.json` from the extractor's
-  `result-skeleton.json` and preserve every live-contract field.
-- Respect the 64-request, 900-second, 16K-response budget. Use the persisted
-  parameter inventory and write method sections in bounded passes.
-- Deliver the requested methods/experiments prose together with the complete
-  parameter and reproducibility records supported by the case.
-- Run the validator with the live case and result paths, then resolve every
-  reported error:
-
-  ```bash
-  python3 /skills/weekly-skill/scripts/validate_result.py \
-    --case /input/case.json \
-    --result /app/output/result.json \
-    --skill-root /skills/weekly-skill \
-    --profile methods \
-    --report /app/output/validation.json
-  ```
-
 ## Exception handling
 
 - Only a paper is available: reconstruct what is reported and list every missing
@@ -112,3 +76,10 @@ finalizing source locators.
 ```
 
 This is not a formal case result.
+
+## Post-processing audit
+
+After drafting the methods chapter and provenance tables, run
+`case_finalizer.py --profile methods --skip-extract --preserve-status`. This
+fills only absent contract fields/artifacts. Run `inventory_methods.py` and the
+validator, then retain the missing-information list.

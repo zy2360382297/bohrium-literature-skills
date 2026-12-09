@@ -1,10 +1,10 @@
 # Evidence-Bound Nanopublications
 
-Run:
+After completing the substantive work, run the additive post-processing pass:
 
 ```bash
 python3 /skills/weekly-skill/scripts/case_finalizer.py \
-  --profile nanopublication --case /input/case.json --task /input/task.md \
+  --profile nanopublication --skip-extract --preserve-status --case /input/case.json --task /input/task.md \
   --work /app/work --out /app/output
 python3 /skills/weekly-skill/scripts/audit_nanopublications.py \
   --result /app/output/result.json --blocks /app/work/evidence/blocks.jsonl \

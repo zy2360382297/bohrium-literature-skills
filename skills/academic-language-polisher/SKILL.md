@@ -1,17 +1,9 @@
 ---
 name: academic-language-polisher
-description: Use when academic prose needs grammar, register, terminology, translationese, or journal-style polishing, especially when the revision must preserve meaning, qualifications, numbers, units, citations, figure references, and a complete auditable edit ledger.
+description: Use when academic prose needs auditable minimal edits while preserving meaning, evidence, qualifications, citations, numbers, and units, including grammar correction, journal-style revision, terminology consistency, translationese reduction, register adjustment, or manuscript proofreading with a complete edit log.
 ---
 
 # Academic Language Polisher
-
-## Deterministic baseline (run first)
-
-Run `scripts/case_finalizer.py --profile polish` with the live case paths. It
-writes a conservative `revised.md`, a complete result skeleton, protected-token
-counts, and an explicit edit log. Replace no-change baselines only with
-evidence-safe edits. See
-[references/finalizer-workflow.md](references/finalizer-workflow.md).
 
 Improve language without changing the science. Treat every substantive
 alteration as a reviewable edit.
@@ -23,15 +15,13 @@ alteration as a reviewable edit.
 2. Extract the actual manuscript or supporting evidence:
 
    ```bash
-   python3 /skills/weekly-skill/scripts/pdf_evidence.py \
+   python3 "/skills/weekly-skill/scripts/pdf_evidence.py" \
      --case /input/case.json --task /input/task.md --out /app/work/evidence
    ```
 
 3. Preserve a verbatim source text. Align revisions to paragraph or block ids.
 4. Build a protected inventory of numbers, units, symbols, citations, figure and
-   table references, negation, modality, quantifiers, and hedging. Apply the
-   minimum-edit order and genre defaults in
-   [references/style-profiles.md](references/style-profiles.md).
+   table references, negation, modality, quantifiers, and hedging.
 5. Make the smallest edit that fixes the diagnosed issue. Do not remove a
    limitation, strengthen a correlation into causation, change a comparison
    direction, or replace terminology without evidence.
@@ -72,46 +62,8 @@ when a requested edit cannot be made safely.
   edits and disclose the convention used.
 - Source unreadable: return a partial result with exact missing locations.
 
-## Meaning-preservation audit
-
-After writing the revised text and edit ledger, run:
-
-```bash
-python3 /skills/weekly-skill/scripts/audit_polish.py \
-  --source /app/work/source.txt \
-  --result /app/output/result.json \
-  --glossary /app/work/glossary.json \
-  --out /app/output/polish-audit.json
-```
-
-Resolve every protected-content error before the general validator. A removal
-or addition in the number, citation, reference, or negation multisets requires a
-restored token or a documented task-authorized change. Review claim-strength and
-glossary warnings explicitly; do not treat `associated` and `causes`, or
-`may` and `will`, as interchangeable.
-
 Read [references/evidence-contract.md](references/evidence-contract.md) for
 result and provenance rules.
-
-## Completion contract
-
-- Start `/app/output/result.json` from the extractor's
-  `result-skeleton.json` and preserve every live-contract field.
-- Respect the 64-request, 900-second, 16K-response budget. Save bounded
-  paragraph batches and a compact edit ledger instead of reprocessing the whole
-  manuscript in every response.
-- Deliver the complete revised manuscript plus a sentence-level edit ledger.
-- Run the validator with the live case and result paths, then resolve every
-  reported error:
-
-  ```bash
-  python3 /skills/weekly-skill/scripts/validate_result.py \
-    --case /input/case.json \
-    --result /app/output/result.json \
-    --skill-root /skills/weekly-skill \
-    --profile polish \
-    --report /app/output/validation.json
-  ```
 
 ## Example (illustrative only)
 
@@ -120,3 +72,10 @@ result and provenance rules.
 ```
 
 This is an interface example, not a formal case result.
+
+## Post-processing audit
+
+After completing the revision and edit ledger, run `case_finalizer.py --profile
+polish --skip-extract --preserve-status`. This additive pass preserves the
+existing revision and edit log while filling missing fields/artifacts. Run
+`audit_polish.py` and the validator.

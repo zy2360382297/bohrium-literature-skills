@@ -2016,6 +2016,8 @@ def main() -> int:
     parser.add_argument("--out", default="/app/output")
     parser.add_argument("--evidence", default="/app/work/evidence")
     parser.add_argument("--skip-extract", action="store_true")
+    parser.add_argument("--preserve-status", action="store_true")
+    parser.add_argument("--force-artifacts", action="store_true")
     args = parser.parse_args()
 
     case_path = Path(args.case).resolve()
@@ -2110,7 +2112,11 @@ def main() -> int:
     result["contract_extras"] = contract_extras
     if not result.get("sources"):
         result["sources"] = sources
-    if args.profile == "latex" and fields.get("compiled_pdf"):
+    if args.preserve_status and existing.get("status") in {
+        "success", "partial", "unable", "failed",
+    }:
+        result["status"] = existing["status"]
+    elif args.profile == "latex" and fields.get("compiled_pdf"):
         result["status"] = "success" if not fields.get("warnings") else "partial"
     else:
         result["status"] = "partial"
@@ -2183,6 +2189,8 @@ def main() -> int:
     write_json(out / "result.json", result)
     for name, value in artifacts.items():
         path = out / name
+        if path.exists() and not args.force_artifacts:
+            continue
         if isinstance(value, str):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(value, encoding="utf-8")
