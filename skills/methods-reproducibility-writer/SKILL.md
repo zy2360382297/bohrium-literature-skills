@@ -7,6 +7,21 @@ description: Use when methods and experiments sections must be drafted from sour
 
 Write an exact, executable account of what was done. Capture absence as a fact.
 
+## Contract-safe baseline (required first)
+
+Create a valid partial methods result before reading every log/config:
+
+```bash
+mkdir -p /app/output /app/work
+python3 /skills/weekly-skill/scripts/case_finalizer.py \
+  --profile methods --skip-extract --preserve-status \
+  --case /input/case.json --task /input/task.md \
+  --work /app/work --out /app/output
+```
+
+Preserve every live contract key. The baseline is a safety net, not a completed
+methods section.
+
 ## Workflow
 
 1. Read `/input/case.json`, `/input/task.md`, manuscript, configs, logs, code, and
@@ -58,6 +73,12 @@ Also write `methods.md`, `parameters.jsonl`, and
 - Record conflicting values and their source locations.
 - Do not describe a run as reproducible if required commands, data, or versions
   are absent; return `partial`.
+- Mark every parameter `confirmed`, `reported_only`, `inferred`, or `missing`.
+  Reconcile prose values against configs and logs; preserve conflicts instead
+  of choosing one silently.
+- Before success, cover ordered steps, input/output contracts, dataset splits,
+  matched budgets, seeds, commands, environment, metrics, statistics, and a
+  concrete missing-information list.
 
 Read [references/evidence-contract.md](references/evidence-contract.md) before
 finalizing source locators.

@@ -8,6 +8,22 @@ description: Use when evidence-bound scientific knowledge graphs must be built f
 Build only nodes and edges supported by the supplied corpus. Keep source
 identity and experimental scope separate across papers.
 
+## Contract-safe baseline (required first)
+
+Before evidence extraction, create a valid partial graph result:
+
+```bash
+mkdir -p /app/output /app/work
+python3 /skills/weekly-skill/scripts/case_finalizer.py \
+  --profile graph --skip-extract --preserve-status \
+  --case /input/case.json --task /input/task.md \
+  --work /app/work --out /app/output
+```
+
+The finalizer must extend the live `output_contract`, not replace it. If any
+later parser, entity, edge, or query stage fails, retain this result and record
+the exact gap.
+
 ## Workflow
 
 1. Read `/input/case.json`, `/input/task.md`,
@@ -61,6 +77,11 @@ Every substantial node and edge needs at least one independent source locator.
 - Never combine different paper conditions or observations into one result edge.
 - Record candidate merges even when not accepted.
 - Preserve conflicts, contradictions, and unresolved identity.
+- Persist a usable graph after each pass. Do not merge generic concepts merely
+  because their labels match, and stop after two unproductive extraction passes.
+- Before finalization, require every node and edge to have a source locator,
+  every edge endpoint to resolve, at least three executed query records, and a
+  complete non-merge/rejected-alias record for same-name candidates.
 
 ## Exception handling
 

@@ -8,6 +8,22 @@ description: Use when real papers must become chapter-aligned scientific paper c
 Follow the paper's own argument instead of applying a generic abstract template.
 Record provenance before summarizing.
 
+## Contract-safe baseline (required first)
+
+Create a valid partial result before reading the whole paper:
+
+```bash
+mkdir -p /app/output /app/work
+python3 /skills/weekly-skill/scripts/case_finalizer.py \
+  --profile notes --skip-extract --preserve-status \
+  --case /input/case.json --task /input/task.md \
+  --work /app/work --out /app/output
+```
+
+Preserve every live `output_contract` key from this file. A later extraction
+failure must leave the partial result useful, with exact missing sections and
+page ranges.
+
 ## Workflow
 
 1. Read `/input/case.json`, `/input/task.md`, and the resources declaration.
@@ -60,6 +76,13 @@ finalizing locators.
 - Every key note returns to a source span.
 - No numerical result is copied from a neighboring paper or inferred from a
   picture thumbnail.
+- Cover every requested section and requested note type before adding optional
+  polish. Stop after two unsuccessful improvement passes and finalize with
+  explicit gaps.
+- Before `status: success`, verify that the paper card is substantively
+  populated, every requested section appears in source order, every finding has
+  a mechanism/condition or an uncertainty note, and all locators resolve to
+  extracted blocks or supplied paragraph ids.
 
 ## Exception handling
 

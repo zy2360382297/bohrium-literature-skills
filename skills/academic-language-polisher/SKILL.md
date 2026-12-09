@@ -8,6 +8,21 @@ description: Use when academic prose needs auditable minimal edits while preserv
 Improve language without changing the science. Treat every substantive
 alteration as a reviewable edit.
 
+## Contract-safe baseline (required first)
+
+Create a valid partial result before revising prose:
+
+```bash
+mkdir -p /app/output /app/work
+python3 /skills/weekly-skill/scripts/case_finalizer.py \
+  --profile polish --skip-extract --preserve-status \
+  --case /input/case.json --task /input/task.md \
+  --work /app/work --out /app/output
+```
+
+Preserve every live contract field. The baseline may be partial; do not stop
+there, but also never leave the run without a valid `result.json`.
+
 ## Workflow
 
 1. Read `/input/case.json` and `/input/task.md`. Capture target language, audience,
@@ -28,6 +43,11 @@ alteration as a reviewable edit.
 6. Record each substantive edit with source text, revised text, edit type,
    rationale, locator, and verification result.
 7. Re-read the full revised text for terminology drift and citation consistency.
+
+Before forcing changes, run a no-edit check. If the source already meets the
+requested grammar, terminology, and register, keep the text identical and emit
+one `no_change` edit-log entry with the reason. Never create edits merely to make
+the log non-empty.
 
 ## Outputs
 
@@ -53,6 +73,12 @@ when a requested edit cannot be made safely.
 - Terminology and abbreviation forms are consistent.
 - The register fits the requested venue/genre.
 - The revision remains within source evidence.
+- Finish all requested paragraphs before optional wording refinement. Use at
+  most two rewrites per paragraph and keep the original when evidence or
+  intended meaning remains ambiguous.
+- Treat 60 model requests as the hard operating limit. Finalize covered
+  paragraphs, mark unprocessed locators as `deferred`, and never let polishing
+  prevent the contract-complete result from being written.
 
 ## Exception handling
 

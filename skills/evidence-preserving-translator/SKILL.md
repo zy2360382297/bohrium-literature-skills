@@ -8,6 +8,22 @@ description: Use when scientific papers must be translated into complete bilingu
 Translate only from the actual source. Optimize for terminology consistency,
 complete coverage, and paragraph-level auditability rather than fluent rewriting.
 
+## Contract-safe baseline (required first)
+
+Create `/app/output/result.json` before translating:
+
+```bash
+mkdir -p /app/output /app/work
+python3 /skills/weekly-skill/scripts/case_finalizer.py \
+  --profile translation --skip-extract --preserve-status \
+  --case /input/case.json --task /input/task.md \
+  --work /app/work --out /app/output
+```
+
+This preserves every live `output_contract` key and leaves a valid partial
+result if a later extraction or model call fails. Extend the baseline; never
+replace its contract with the illustrative keys below.
+
 ## Workflow
 
 1. Read `/input/case.json` and `/input/task.md`. Determine the source language,
@@ -23,6 +39,9 @@ complete coverage, and paragraph-level auditability rather than fluent rewriting
 3. Confirm source order from `pages.jsonl` and `blocks.jsonl`. Do not translate
    repeated headers/footers as body text. Treat captions, footnotes, table cells,
    and formulas as distinct units.
+   If extraction produced no usable text, inspect the material paths and inline
+   source fields in `case.json`, then record the fallback method. Never translate
+   from a filename or topic label.
 4. Build a glossary from terms supported by the source. Record source term,
    target term, source locations, and rationale. Reuse each target term in every
    occurrence unless a documented domain distinction requires a variant.
@@ -61,6 +80,12 @@ Before completion:
 - Digits, units, citation markers, and equation numbers match their sources.
 - No sentence is translated from a bare topic label or prior knowledge.
 - Bilingual rows retain source locators and a short source quote.
+- Complete translations before optional style polishing. Do not spend more than
+  two passes on a paragraph, and finalize at the 900-second boundary with a
+  complete coverage manifest and explicit omissions.
+- Treat 60 model requests as the hard operating limit. At that point stop
+  opening new sections, finalize translated paragraphs, and list deferred
+  paragraph ids with `status_reason: budget_exhausted`.
 
 ## Exception handling
 

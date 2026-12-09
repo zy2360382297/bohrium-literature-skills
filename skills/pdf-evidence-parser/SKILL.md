@@ -5,12 +5,23 @@ description: Use when a scientific PDF, OCR text, or paper corpus must be parsed
 
 # PDF Evidence Parser
 
-## Deterministic baseline (run first)
+## Contract-safe baseline (required first)
 
-Run `scripts/case_finalizer.py --profile parsing` with the live case paths before
-answering. It fills all runtime contract keys from extracted evidence, writes
-`document-structure.json`, and never leaves structural fields as `null`. Then
-inspect and refine the result. See
+Before extracting the full document, create a valid partial result so an
+optional parser failure cannot erase the run:
+
+```bash
+mkdir -p /app/output /app/work
+python3 /skills/weekly-skill/scripts/case_finalizer.py \
+  --profile parsing --skip-extract --preserve-status \
+  --case /input/case.json --task /input/task.md \
+  --work /app/work --out /app/output
+```
+
+This creates every live `output_contract` key plus a valid `case_id` and keeps
+`status: partial`. Do not replace the contract, and do not stop merely because
+the partial baseline is incomplete. Refine it from actual evidence, then run
+the finalizer again with the same command after extraction. See
 [references/finalizer-workflow.md](references/finalizer-workflow.md).
 
 Turn the actual PDF into a traceable evidence layer before answering. Optimize
@@ -20,7 +31,9 @@ for complete text, correct reading order, explicit structure, and honest gaps.
 
 1. Read `/input/case.json`, `/input/task.md`, and
    `/input/environment/resources.yaml` when present. Record the requested
-   output fields, language, page limits, and source files.
+   output fields and their expected types, language, page limits, and source
+   files. The live contract, not the illustrative JSON below, decides the final
+   top-level keys.
 2. Run the bundled extractor from the Harbor contract's fixed install path:
 
    ```bash
@@ -29,6 +42,10 @@ for complete text, correct reading order, explicit structure, and honest gaps.
      --task /input/task.md \
      --out /app/work/evidence
    ```
+
+   If the extractor is unavailable or exits non-zero, continue by reading the
+   actual material paths from `case.json`; record the extractor failure in
+   `uncertainty`. Never stop with an absent `result.json`.
 
 3. Inspect `evidence/document.json`, `blocks.jsonl`, `pages.jsonl`,
    `tables.json`, `figures.json`, `formulas.json`, and `sections.json`.
@@ -123,6 +140,13 @@ Call:
 python3 /skills/weekly-skill/scripts/pdf_evidence.py --case /input/case.json --task /input/task.md --out /app/work/evidence
 python3 /skills/weekly-skill/scripts/validate_result.py --case /input/case.json --result /app/output/result.json --skill-root /skills/weekly-skill --profile parsing
 ```
+
+- Finish with every requested page/section in scope represented exactly once,
+  page-anchored blocks for substantive text, separate table/figure/formula
+  records, and explicit unreadable-page ranges.
+- Allow at most two repair passes per artifact or optional OCR/render call. If a
+  pass yields no new evidence, stop and finalize honestly instead of exhausting
+  the 900-second budget.
 
 An illustrative output row is:
 

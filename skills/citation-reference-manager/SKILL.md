@@ -8,6 +8,21 @@ description: Use when academic citations must be inserted, reordered, deduplicat
 Make every in-text citation point to a real, correctly described reference and
 the sentence it supports.
 
+## Contract-safe baseline (required first)
+
+Before manipulating citations, create a contract-complete partial result:
+
+```bash
+mkdir -p /app/output /app/work
+python3 /skills/weekly-skill/scripts/case_finalizer.py \
+  --profile citation --skip-extract --preserve-status \
+  --case /input/case.json --task /input/task.md \
+  --work /app/work --out /app/output
+```
+
+Preserve the live keys and update them in place. Never let the process end
+without `/app/output/result.json`, even when the bibliography is malformed.
+
 ## Workflow
 
 1. Read `/input/case.json`, `/input/task.md`, manuscript, bibliography, and any
@@ -57,6 +72,11 @@ Also emit `manuscript.md`, `references.bib`, and
 - Do not claim a citation supports a sentence from topical similarity alone.
 - Preserve nonstandard but real entries and note missing fields.
 - Use actual source locators for manuscript claims and citation decisions.
+- Complete every requested operation before cosmetic normalization: marker
+  reconciliation, numbering propagation, deduplication, metadata status, and
+  citation-claim support must each have an explicit per-item result.
+- Cap duplicate-review and metadata lookup loops. A network/tool failure becomes
+  `not_externally_verified`, not an unbounded retry.
 
 Read [references/evidence-contract.md](references/evidence-contract.md) for
 locators and partial statuses.

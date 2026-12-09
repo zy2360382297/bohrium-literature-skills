@@ -8,6 +8,21 @@ description: Use when drafting evidence-grounded academic introductions or relat
 Build a research narrative from supplied evidence. Compare papers by problem,
 method, data, and evaluation rather than concatenating abstracts.
 
+## Contract-safe baseline (required first)
+
+Create a valid partial output before drafting:
+
+```bash
+mkdir -p /app/output /app/work
+python3 /skills/weekly-skill/scripts/case_finalizer.py \
+  --profile related --skip-extract --preserve-status \
+  --case /input/case.json --task /input/task.md \
+  --work /app/work --out /app/output
+```
+
+Preserve every live `output_contract` key. Update its values rather than
+replacing them with a custom schema.
+
 ## Workflow
 
 1. Read `/input/case.json`, `/input/task.md`, the manuscript materials, reference
@@ -58,6 +73,11 @@ comparison must point to a supplied source span.
 - Each contribution corresponds to an actual manuscript result.
 - Citation coverage and metadata are accurate.
 - Strong causal or priority claims are qualified as required by the evidence.
+- Finish a traceable comparison matrix before prose. At least two evidence-based
+  groups, explicit limitations, derived gaps, and contribution anchors are
+  required when the supplied literature supports them.
+- Use at most two drafting/repair passes per section; record unresolved evidence
+  gaps instead of looping for additional prose polish.
 
 ## Exception handling
 

@@ -8,6 +8,21 @@ description: Use when source materials must become an editable LaTeX manuscript 
 Deliver compilable source, not a static facsimile. Preserve the template and
 record the build environment.
 
+## Contract-safe baseline (required first)
+
+Create a valid partial result before editing the manuscript:
+
+```bash
+mkdir -p /app/output /app/work
+python3 /skills/weekly-skill/scripts/case_finalizer.py \
+  --profile latex --skip-extract --preserve-status \
+  --case /input/case.json --task /input/task.md \
+  --work /app/work --out /app/output
+```
+
+Preserve every live contract key and the partial status until a real build and
+all requested source/evidence products exist.
+
 ## Workflow
 
 1. Read `/input/case.json`, `/input/task.md`, manuscript sources, template,
@@ -64,6 +79,13 @@ source and partial-result rules.
 - Keep a source-to-claim map for substantive rewritten content.
 - Check undefined references/citations and overfull boxes.
 - Do not overwrite a user template without preserving a copy in the work area.
+- Try at most three bounded compile-fix cycles. Record every command, timeout,
+  exit code, first root error, log path, package/version probe, undefined
+  citation/reference, and overfull-box count that affects delivery.
+- Success requires an actual zero compiler exit code, a current readable PDF,
+  editable source linked from `result.json`, and a real preview rendered from
+  that PDF. If the engine or renderer is absent, retain source and logs and use
+  an honest `partial` or `failed` result.
 
 ## Example (illustrative only)
 
