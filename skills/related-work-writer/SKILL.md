@@ -122,6 +122,12 @@ comparison must point to a supplied source span.
 - Every gap follows from identified evidence.
 - Each contribution corresponds to an actual manuscript result.
 - Citation coverage and metadata are accurate.
+- Split prose into paragraphs by research question or technical route. A long
+  paragraph must include citation markers rather than an uncited global claim.
+- Prefer pairwise comparison language such as "unlike", "whereas", or
+  "compared with"; avoid a "First [1]. Second [2]." paper-by-paper sequence.
+- Review `paragraph_audit` for cited works, comparison language, and pairwise
+  coverage before declaring the related-work draft complete.
 - Strong causal or priority claims are qualified as required by the evidence.
 - Finish a traceable comparison matrix before prose. At least two evidence-based
   groups, explicit limitations, derived gaps, and contribution anchors are

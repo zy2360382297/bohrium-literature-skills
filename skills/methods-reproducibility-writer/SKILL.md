@@ -144,6 +144,12 @@ Also write `methods.md`, `parameters.jsonl`, and
 - Mark every parameter `confirmed`, `reported_only`, `inferred`, or `missing`.
   Reconcile prose values against configs and logs; preserve conflicts instead
   of choosing one silently.
+- Preserve `source_quote` and a line/page/block locator for prose-only values.
+  A label such as "temperature" may be inferred from an explicit phrase such as
+  "heated at 353 K", but the status must remain `inferred_from_source`.
+- Treat a prose sentence as a candidate step until semantic ordering is checked.
+  Emit `method-sequence.json` with executable commands and candidate steps kept
+  separate rather than implying that every sentence is an ordered protocol step.
 - Before success, cover ordered steps, input/output contracts, dataset splits,
   matched budgets, seeds, commands, environment, metrics, statistics, and a
   concrete missing-information list.

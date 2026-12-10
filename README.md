@@ -58,7 +58,15 @@ inside each `SKILL.md` and its `references/evidence-contract.md`.
   with verbatim locators and conflict reporting.
 - LaTeX builds record compiler diagnostics, clean-rebuild hashes, and a real
   first-page preview when a renderer is available.
-- The current regression suite passes 37 tests, including end-to-end contract,
+- New prose parameter extraction preserves source quotes and distinguishes
+  reported-only values from labels inferred from explicit experimental text.
+- Citation claim checks keep metadata matching separate from semantic support;
+  local-only matches are honestly classified as `unverified`.
+- Related-work audits now report paragraph-level citation coverage and
+  pairwise comparison language.
+- Nanopublication fallback emits a lossless JSON-LD copy while recording that
+  no validated RDF triple serializer was available.
+- The current regression suite passes 53 tests, including end-to-end contract,
   citation, methods, graph, LaTeX, translation-token, and unsourced-claim
   checks. These are engineering tests, not formal-case scores.
 

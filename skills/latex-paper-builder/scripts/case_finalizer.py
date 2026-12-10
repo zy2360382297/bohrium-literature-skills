@@ -2265,6 +2265,88 @@ def default_value(name: str) -> Any:
     return []
 
 
+CONTRACT_ALIAS_GROUPS = (
+    {"translations", "translationrows", "translationresults", "bilingualrows", "segments"},
+    {"sections", "sectionstructure", "documentsections", "sectionlist"},
+    {"tables", "tablestructure", "documenttables", "tablelist"},
+    {"figures", "figurelist", "documentfigures"},
+    {"formulas", "equations", "equationlist", "formulalist"},
+    {"references", "bibliography", "bibliographyentries", "referenceentries"},
+    {"evidencemap", "evidence", "claimevidence", "claimevidencemap", "claims"},
+    {"notes", "sectionnotes", "knowledgenotes", "summaries"},
+    {"papercard", "card"},
+    {"methodsteps", "methods", "steps", "procedure", "workflow"},
+    {"buildcommands", "compilecommands", "commands", "buildlog"},
+    {"sourcefiles", "latexsources", "editablefiles"},
+    {"nodes", "entities", "graphnodes"},
+    {"edges", "relations", "graphedges"},
+    {"queries", "graphqueries", "cypherqueries"},
+    {"deliverable", "manuscript", "outputdocument", "finaldocument"},
+)
+
+
+def normalized_field_name(name: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(name).casefold())
+
+
+CONTRACT_ALIAS_INDEX = {
+    alias: group
+    for group in CONTRACT_ALIAS_GROUPS
+    for alias in group
+}
+
+
+def value_has_content(value: Any) -> bool:
+    """Return true only when a value has substantive, recursively non-empty content."""
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        return any(value_has_content(child) for child in value.values())
+    if isinstance(value, (list, tuple, set)):
+        return any(value_has_content(child) for child in value)
+    return True
+
+
+def matching_field_value(name: str, source: dict[str, Any]) -> Any:
+    wanted = normalized_field_name(name)
+    wanted_group = CONTRACT_ALIAS_INDEX.get(wanted)
+    direct = source.get(name)
+    if value_has_content(direct):
+        return direct
+    for key, value in source.items():
+        normalized = normalized_field_name(key)
+        if not value_has_content(value):
+            continue
+        if normalized == wanted:
+            return value
+        if wanted_group is not None and normalized in wanted_group:
+            return value
+    return None
+
+
+def merge_contract_values(
+    result: dict[str, Any],
+    contract: Any,
+    sources: list[dict[str, Any]],
+) -> None:
+    """Fill empty contract values from real artifacts without overriding substantive work."""
+    for name in contract_names(contract):
+        current = result.get(name)
+        if value_has_content(current):
+            continue
+        replacement = None
+        for source in sources:
+            if not isinstance(source, dict):
+                continue
+            replacement = matching_field_value(name, source)
+            if value_has_content(replacement):
+                break
+        if value_has_content(replacement):
+            result[name] = replacement
+        elif name not in result or current is None:
+            result[name] = default_value(name)
 def collect_locator_rows(value: Any) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     if isinstance(value, dict):
@@ -2467,6 +2549,9 @@ def main() -> int:
             "format_spec_checklist",
             writing_package["format-spec-checklist.json"],
         )
+    document_fields, _ = profile_parsing(document, blocks)
+    for name, value in document_fields.items():
+        fields.setdefault(name, value)
     result = existing
     result["case_id"] = case_id
     result.setdefault("status", "partial")
@@ -2475,15 +2560,13 @@ def main() -> int:
     result.setdefault("change_records", [])
     if contract is not None:
         result["output_contract"] = contract
-    for name in contract_names(contract):
-        if name not in result or result.get(name) is None:
-            result[name] = fields.get(name, default_value(name))
     for name, value in fields.items():
-        if name not in result or result.get(name) in (None, "", [], {}):
+        if not value_has_content(result.get(name)):
             result[name] = value
     for name, value in semantic.items():
-        if name not in result or result.get(name) in (None, "", [], {}):
+        if not value_has_content(result.get(name)):
             result[name] = value
+    merge_contract_values(result, contract, [fields, semantic, document_fields])
     contract_extras = result.get("contract_extras")
     if not isinstance(contract_extras, dict):
         contract_extras = {}
@@ -2524,7 +2607,7 @@ def main() -> int:
     contract_completeness = []
     for name in contract_fields:
         value = result.get(name)
-        is_present = value not in (None, "", [], {})
+        is_present = value_has_content(value)
         if name in {"uncertainty", "change_records"} and gate["state"] in {"success", "partial"}:
             is_present = True
         contract_completeness.append(
@@ -2658,7 +2741,7 @@ def main() -> int:
                 "contract_declared": contract is not None,
                 "contract_empty_or_null": [
                     name for name in contract_names(contract)
-                    if name not in result or result.get(name) is None
+                    if not value_has_content(result.get(name))
                 ],
                 "locator_records": len(locator_rows),
                 "source_count": len(sources),

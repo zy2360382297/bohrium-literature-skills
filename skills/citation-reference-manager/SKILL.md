@@ -104,6 +104,11 @@ For each cited assertion, record:
 - support status `direct|partial|background|not_supporting|unverified`;
 - a short supporting quote or the exact reason evidence is unavailable.
 
+Use `unverified` whenever only the marker-to-bibliography mapping was checked.
+A matching title, year, or DOI is metadata evidence, not evidence that the
+cited work supports the sentence. Keep `metadata_status`, `evidence_scope`, and
+the claim quote separate so reviewers can see exactly what remains unchecked.
+
 The manuscript and reference list must agree after every insertion, deletion,
 reordering, conversion, or deduplication.
 

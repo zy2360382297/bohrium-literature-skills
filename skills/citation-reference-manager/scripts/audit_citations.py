@@ -53,11 +53,18 @@ def extract_citations(text: str) -> tuple[list[str], list[dict]]:
             continue
         found = [f"numeric:{part.strip()}" for part in re.split(r"[,;]", match.group(1)) if part.strip()]
         keys.extend(found)
+        prefix = text[max(0, match.start() - 300) : match.start()]
+        suffix = text[match.end() : match.end() + 300]
+        sentence = (
+            prefix.rsplit(". ", 1)[-1]
+            + match.group(0)
+            + suffix.split(". ", 1)[0]
+        ).strip()
         contexts.append(
             {
                 "citation": match.group(0),
                 "keys": found,
-                "sentence": match.group(0),
+                "sentence": sentence,
                 "offset": match.start(),
             }
         )

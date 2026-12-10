@@ -1402,7 +1402,12 @@ def profile_polish(
     return fields, artifacts
 
 
-def profile_citation(case_path: Path) -> tuple[dict, dict]:
+def profile_citation(
+    case_path: Path,
+    document: dict[str, Any],
+    blocks: list[dict[str, Any]],
+    work_dir: Path | None = None,
+) -> tuple[dict, dict]:
     """Synchronize deduplication, numbering, and the final manuscript audit."""
     files = discover_text_files(case_path)
     manuscripts = [
@@ -1415,13 +1420,112 @@ def profile_citation(case_path: Path) -> tuple[dict, dict]:
         if path.suffix.lower() in {".bib", ".ris", ".csl"}
         or (path.suffix.lower() == ".json" and "reference" in path.name.lower())
     ]
-    work = Path("/app/work")
+    work = Path(work_dir or "/app/work").resolve()
     work.mkdir(parents=True, exist_ok=True)
     toolkit = Path(__file__).with_name("citation_toolkit.py")
     audit_script = Path(__file__).with_name("audit_citations.py")
 
     manuscript_texts = [(path, read_text(path)) for path in manuscripts]
     combined_text = "\n\n".join(text for _, text in manuscript_texts)
+    if not combined_text.strip():
+        combined_text = "\n\n".join(
+            str(block.get("text") or "").strip()
+            for block in blocks
+            if str(block.get("text") or "").strip()
+        )
+
+    extracted_references: list[dict[str, Any]] = []
+    numeric_key_map: dict[str, str] = {}
+    reference_items = flat_document(document, "references")
+    for index, item in enumerate(reference_items, start=1):
+        raw_text = str(
+            item.get("text")
+            or item.get("raw")
+            or item.get("citation")
+            or ""
+        ).strip()
+        label = str(item.get("label") or item.get("number") or "").strip()
+        if not label:
+            match = re.match(r"^\s*\[(\d+)\]", raw_text)
+            label = match.group(1) if match else ""
+        key = f"ref{int(label):04d}" if label.isdigit() else f"ref{index:04d}"
+        fields = item.get("fields") if isinstance(item.get("fields"), dict) else {}
+        fields = {str(name): value for name, value in fields.items() if value not in (None, "", [], {})}
+        if raw_text and not fields:
+            fields["note"] = re.sub(r"^\s*\[\d+\]\s*", "", raw_text).strip()
+        year_match = re.search(r"\b(?:19|20)\d{2}\b", raw_text)
+        doi_match = re.search(r"\b10\.\d{4,9}/[-._;()/:A-Za-z0-9]+\b", raw_text)
+        if year_match:
+            fields.setdefault("year", year_match.group(0))
+        if doi_match:
+            fields.setdefault("doi", doi_match.group(0).rstrip(".,;"))
+        record = {
+            "key": key,
+            "type": str(item.get("type") or "misc"),
+            "fields": fields,
+            "source_id": item.get("source_id"),
+            "page": item.get("page"),
+            "block_id": item.get("block_id"),
+            "paragraph_id": item.get("paragraph_id"),
+            "locator": item.get("locator") or (
+                f"page {item.get('page')}; block {item.get('block_id')}"
+                if item.get("page") is not None and item.get("block_id")
+                else f"source reference {index}"
+            ),
+            "quote": raw_text or item.get("quote"),
+            "metadata_status": "extracted_from_source",
+        }
+        extracted_references.append(record)
+        if label.isdigit():
+            numeric_key_map[f"numeric:{label}"] = key
+
+    if not extracted_references:
+        reference_matches = list(
+            re.finditer(r"(?m)^\s*\[(\d+)\]\s+(.+?)(?=^\s*\[\d+\]\s+|\Z)", combined_text)
+        )
+        for index, match in enumerate(reference_matches, start=1):
+            label = match.group(1)
+            raw_text = norm(match.group(2))
+            key = f"ref{int(label):04d}" if label.isdigit() else f"ref{index:04d}"
+            fields: dict[str, Any] = {"note": raw_text}
+            year_match = re.search(r"\b(?:19|20)\d{2}\b", raw_text)
+            doi_match = re.search(r"\b10\.\d{4,9}/[-._;()/:A-Za-z0-9]+\b", raw_text)
+            if year_match:
+                fields["year"] = year_match.group(0)
+            if doi_match:
+                fields["doi"] = doi_match.group(0).rstrip(".,;")
+            source_block = next(
+                (
+                    block
+                    for block in blocks
+                    if raw_text and raw_text in str(block.get("text") or "")
+                ),
+                {},
+            )
+            extracted_references.append(
+                {
+                    "key": key,
+                    "type": "misc",
+                    "fields": fields,
+                    "source_id": source_block.get("source_id"),
+                    "page": source_block.get("page"),
+                    "block_id": source_block.get("block_id"),
+                    "paragraph_id": source_block.get("paragraph_id"),
+                    "locator": (
+                        (
+                            f"page {source_block.get('page')}; block {source_block.get('block_id')}"
+                            if source_block.get("page") is not None and source_block.get("block_id")
+                            else source_block.get("locator") or f"inline bibliography item {label}"
+                        )
+                        if source_block
+                        else f"inline bibliography item {label}"
+                    ),
+                    "quote": match.group(0).strip(),
+                    "metadata_status": "extracted_from_source",
+                }
+            )
+            numeric_key_map[f"numeric:{label}"] = key
+
     suffix = manuscripts[0].suffix if manuscripts else ".md"
     stage_manuscript = work / ("citation-stage" + suffix)
     final_manuscript_path = work / ("citation-final" + suffix)
@@ -1430,6 +1534,22 @@ def profile_citation(case_path: Path) -> tuple[dict, dict]:
     combined_bib_text = "\n\n".join(
         read_text(path) for path in bibs if path.suffix.lower() == ".bib"
     )
+    if not combined_bib_text.strip() and extracted_references:
+        bib_records = []
+        for item in extracted_references:
+            fields = item.get("fields", {})
+            field_lines = [
+                f"  {name} = {{{str(value).replace('{', '').replace('}', '')}}}"
+                for name, value in fields.items()
+                if value not in (None, "", [], {})
+            ]
+            field_lines.append(
+                f"  note = {{Extracted locator: {item.get('locator') or 'source bibliography'}}}"
+            )
+            bib_records.append(
+                f"@misc{{{item['key']},\n" + ",\n".join(field_lines) + "\n}"
+            )
+        combined_bib_text = "\n\n".join(bib_records) + "\n"
     stage_bib = work / "citation-stage.bib"
     stage_bib.write_text(combined_bib_text, encoding="utf-8", newline="\n")
     final_bib = work / "citation-final.bib"
@@ -1509,43 +1629,85 @@ def profile_citation(case_path: Path) -> tuple[dict, dict]:
     final_text = read_text(final_manuscript_path) if final_manuscript_path.exists() else combined_text
     contexts = audit.get("citation_contexts", [])
     entries = audit.get("entries", [])
+    bibliography_texts = {
+        norm(str(item.get("quote") or item.get("raw") or item.get("text") or ""))
+        for item in extracted_references
+        if str(item.get("quote") or item.get("raw") or item.get("text") or "").strip()
+    }
+    bibliography_positions = [
+        position
+        for text_value in bibliography_texts
+        if (position := final_text.find(text_value)) >= 0
+    ]
+    reference_section_start = min(bibliography_positions) if bibliography_positions else None
     citation_map = []
-    for index, context in enumerate(contexts, start=1):
+    for context in contexts:
         offset = int(context.get("offset") or 0)
+        if reference_section_start is not None and offset >= reference_section_start:
+            continue
         line = final_text[: max(0, offset)].count("\n") + 1
         keys = [str(key) for key in context.get("keys", [])]
+        resolved_numeric_keys = [
+            numeric_key_map[key] for key in keys if key in numeric_key_map
+        ]
+        keys = [numeric_key_map.get(key, key) for key in keys]
         textual = [key for key in keys if not key.startswith("numeric:")]
         entry_keys = {str(entry.get("key")) for entry in entries}
         missing = [key for key in textual if key not in entry_keys]
         citation_map.append(
             {
-                "citation_id": f"cite-{index:04d}",
+                "citation_id": f"cite-{len(citation_map) + 1:04d}",
                 "marker": context.get("citation"),
                 "keys": keys,
+                "resolved_numeric_keys": resolved_numeric_keys,
                 "claim": context.get("sentence"),
                 "source_id": "manuscript-final",
                 "locator": f"{safe_path_name(final_manuscript_path)}:line {line}",
                 "line": line,
                 "quote": context.get("sentence"),
-                "support": (
+                "metadata_status": (
                     "missing_local_reference"
                     if missing
-                    else "local_reference_matched_claim_review_pending"
+                    else "local_record_matched"
+                ),
+                "support": "unverified",
+                "evidence_scope": "missing" if missing else "context_only",
+                "support_reason": (
+                    "The citation marker has no matching local bibliography record; "
+                    "claim support cannot be inspected."
+                    if missing
+                    else "The local bibliography record matches the marker, but the "
+                    "cited source was not supplied for semantic claim verification."
                 ),
                 "missing_keys": missing,
             }
         )
 
-    references = [
-        {
-            "key": entry.get("key"),
-            "type": entry.get("type"),
-            "fields": entry.get("fields", {}),
-            "locator": f"final bibliography entry {index}",
-            "metadata_status": entry.get("metadata_status", "local_record_only"),
-        }
-        for index, entry in enumerate(entries, start=1)
-    ]
+    extracted_by_key = {
+        str(item.get("key")): item for item in extracted_references
+    }
+    references = []
+    for index, entry in enumerate(entries, start=1):
+        source_reference = extracted_by_key.get(str(entry.get("key")), {})
+        references.append(
+            {
+                "key": entry.get("key"),
+                "type": entry.get("type"),
+                "fields": entry.get("fields", {}),
+                "source_id": source_reference.get("source_id"),
+                "page": source_reference.get("page"),
+                "block_id": source_reference.get("block_id"),
+                "paragraph_id": source_reference.get("paragraph_id"),
+                "quote": source_reference.get("quote"),
+                "locator": source_reference.get("locator") or f"final bibliography entry {index}",
+                "metadata_status": source_reference.get("metadata_status") or entry.get("metadata_status", "local_record_only"),
+            }
+        )
+    if not references:
+        references = [
+            {name: value for name, value in item.items() if value is not None}
+            for item in extracted_references
+        ]
     sources = [
         {
             "source_id": "file-" + hashlib.sha1(str(path).encode()).hexdigest()[:10],
@@ -1578,9 +1740,26 @@ def profile_citation(case_path: Path) -> tuple[dict, dict]:
             "marker": row["marker"],
             "locator": row["locator"],
             "support": row["support"],
-            "reason": "Local metadata mapping is verified; claim-to-source semantic support requires reading the cited source.",
+            "metadata_status": row["metadata_status"],
+            "evidence_scope": row["evidence_scope"],
+            "claim_quote": row["quote"],
+            "reason": row["support_reason"],
         }
         for row in citation_map
+    ]
+    reference_metadata_checks = [
+        {
+            "key": row.get("key"),
+            "metadata_status": row.get("metadata_status"),
+            "missing_fields": [
+                name
+                for name in ("title", "author", "year")
+                if not (row.get("fields") or {}).get(name)
+            ],
+            "locator": row.get("locator"),
+            "quote": row.get("quote"),
+        }
+        for row in references
     ]
     fields = {
         "revised_manuscript": final_text,
@@ -1600,6 +1779,7 @@ def profile_citation(case_path: Path) -> tuple[dict, dict]:
                 "final_bibliography_sha256": sha256(final_bib) if final_bib.exists() else None,
             }
         ],
+        "reference_metadata_checks": reference_metadata_checks,
         "claim_support_checks": claim_support,
         "citation_audit": audit,
         "final_joint_audit": {
@@ -1610,7 +1790,7 @@ def profile_citation(case_path: Path) -> tuple[dict, dict]:
         },
         "unresolved": {
             "missing_keys": audit.get("missing_keys", []),
-            "claims_requiring_source_review": [row["citation_id"] for row in citation_map if row["support"] != "local_reference_matched_claim_review_pending"],
+            "claims_requiring_source_review": [row["citation_id"] for row in citation_map if row["support"] == "unverified"],
             "external_metadata_unverified": True,
         },
         "sources": sources,
@@ -1631,6 +1811,7 @@ def profile_citation(case_path: Path) -> tuple[dict, dict]:
             for row in dedupe_report.get("decisions", [])
         ) or "- No merge was required or no compatible metadata pair was found.",
         "claim-support.json": claim_support,
+        "reference-metadata-checks.json": reference_metadata_checks,
         "assertion_citation_map.json": citation_map,
         "final-joint-audit.json": fields["final_joint_audit"],
     }
@@ -2265,6 +2446,88 @@ def default_value(name: str) -> Any:
     return []
 
 
+CONTRACT_ALIAS_GROUPS = (
+    {"translations", "translationrows", "translationresults", "bilingualrows", "segments"},
+    {"sections", "sectionstructure", "documentsections", "sectionlist"},
+    {"tables", "tablestructure", "documenttables", "tablelist"},
+    {"figures", "figurelist", "documentfigures"},
+    {"formulas", "equations", "equationlist", "formulalist"},
+    {"references", "bibliography", "bibliographyentries", "referenceentries"},
+    {"evidencemap", "evidence", "claimevidence", "claimevidencemap", "claims"},
+    {"notes", "sectionnotes", "knowledgenotes", "summaries"},
+    {"papercard", "card"},
+    {"methodsteps", "methods", "steps", "procedure", "workflow"},
+    {"buildcommands", "compilecommands", "commands", "buildlog"},
+    {"sourcefiles", "latexsources", "editablefiles"},
+    {"nodes", "entities", "graphnodes"},
+    {"edges", "relations", "graphedges"},
+    {"queries", "graphqueries", "cypherqueries"},
+    {"deliverable", "manuscript", "outputdocument", "finaldocument"},
+)
+
+
+def normalized_field_name(name: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(name).casefold())
+
+
+CONTRACT_ALIAS_INDEX = {
+    alias: group
+    for group in CONTRACT_ALIAS_GROUPS
+    for alias in group
+}
+
+
+def value_has_content(value: Any) -> bool:
+    """Return true only when a value has substantive, recursively non-empty content."""
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        return any(value_has_content(child) for child in value.values())
+    if isinstance(value, (list, tuple, set)):
+        return any(value_has_content(child) for child in value)
+    return True
+
+
+def matching_field_value(name: str, source: dict[str, Any]) -> Any:
+    wanted = normalized_field_name(name)
+    wanted_group = CONTRACT_ALIAS_INDEX.get(wanted)
+    direct = source.get(name)
+    if value_has_content(direct):
+        return direct
+    for key, value in source.items():
+        normalized = normalized_field_name(key)
+        if not value_has_content(value):
+            continue
+        if normalized == wanted:
+            return value
+        if wanted_group is not None and normalized in wanted_group:
+            return value
+    return None
+
+
+def merge_contract_values(
+    result: dict[str, Any],
+    contract: Any,
+    sources: list[dict[str, Any]],
+) -> None:
+    """Fill empty contract values from real artifacts without overriding substantive work."""
+    for name in contract_names(contract):
+        current = result.get(name)
+        if value_has_content(current):
+            continue
+        replacement = None
+        for source in sources:
+            if not isinstance(source, dict):
+                continue
+            replacement = matching_field_value(name, source)
+            if value_has_content(replacement):
+                break
+        if value_has_content(replacement):
+            result[name] = replacement
+        elif name not in result or current is None:
+            result[name] = default_value(name)
 def collect_locator_rows(value: Any) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     if isinstance(value, dict):
@@ -2438,7 +2701,7 @@ def main() -> int:
     elif args.profile == "polish":
         fields, artifacts = profile_polish(blocks, existing)
     elif args.profile == "citation":
-        fields, artifacts = profile_citation(case_path)
+        fields, artifacts = profile_citation(case_path, document, blocks, work)
     elif args.profile == "related":
         fields, artifacts = profile_related(document, blocks)
     elif args.profile == "methods":
@@ -2467,6 +2730,9 @@ def main() -> int:
             "format_spec_checklist",
             writing_package["format-spec-checklist.json"],
         )
+    document_fields, _ = profile_parsing(document, blocks)
+    for name, value in document_fields.items():
+        fields.setdefault(name, value)
     result = existing
     result["case_id"] = case_id
     result.setdefault("status", "partial")
@@ -2475,15 +2741,13 @@ def main() -> int:
     result.setdefault("change_records", [])
     if contract is not None:
         result["output_contract"] = contract
-    for name in contract_names(contract):
-        if name not in result or result.get(name) is None:
-            result[name] = fields.get(name, default_value(name))
     for name, value in fields.items():
-        if name not in result or result.get(name) in (None, "", [], {}):
+        if not value_has_content(result.get(name)):
             result[name] = value
     for name, value in semantic.items():
-        if name not in result or result.get(name) in (None, "", [], {}):
+        if not value_has_content(result.get(name)):
             result[name] = value
+    merge_contract_values(result, contract, [fields, semantic, document_fields])
     contract_extras = result.get("contract_extras")
     if not isinstance(contract_extras, dict):
         contract_extras = {}
@@ -2524,7 +2788,7 @@ def main() -> int:
     contract_completeness = []
     for name in contract_fields:
         value = result.get(name)
-        is_present = value not in (None, "", [], {})
+        is_present = value_has_content(value)
         if name in {"uncertainty", "change_records"} and gate["state"] in {"success", "partial"}:
             is_present = True
         contract_completeness.append(
@@ -2658,7 +2922,7 @@ def main() -> int:
                 "contract_declared": contract is not None,
                 "contract_empty_or_null": [
                     name for name in contract_names(contract)
-                    if name not in result or result.get(name) is None
+                    if not value_has_content(result.get(name))
                 ],
                 "locator_records": len(locator_rows),
                 "source_count": len(sources),

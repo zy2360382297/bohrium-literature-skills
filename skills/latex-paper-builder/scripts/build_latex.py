@@ -348,6 +348,19 @@ def main() -> int:
     pdflatex = shutil.which("pdflatex")
     xelatex = shutil.which("xelatex")
     lualatex = shutil.which("lualatex")
+    compiler_probes = {
+        name: {
+            "path": path,
+            "available": bool(path),
+            "version": tool_version(name) if path else None,
+        }
+        for name, path in {
+            "latexmk": latexmk,
+            "pdflatex": pdflatex,
+            "xelatex": xelatex,
+            "lualatex": lualatex,
+        }.items()
+    }
     if engine == "auto":
         if source_needs_cjk(main_tex) and latexmk and xelatex:
             engine = "latexmk-xelatex"
@@ -377,6 +390,9 @@ def main() -> int:
             "reason": "no supported LaTeX compiler found",
             "first_error": None,
             "warnings": ["no_supported_latex_compiler"],
+            "compiler_probes": compiler_probes,
+            "attempted_engines": list(compiler_probes),
+            "recommended_next_action": "Run in a runtime with TeX Live; compile with latexmk or xelatex and render page 1 to PNG.",
             "diagnostics": {
                 "log_present": False,
                 "undefined_citations": [],
@@ -406,6 +422,7 @@ def main() -> int:
                 "xelatex_version": tool_version("xelatex"),
                 "lualatex_version": tool_version("lualatex"),
             },
+            "compiler_probes": compiler_probes,
             "commands": [],
             "pdf_sha256": None,
             "clean_rebuild": {
@@ -589,6 +606,7 @@ def main() -> int:
             "primary_pdf_sha256": primary_pdf_sha256,
             "hash_matches": clean_hash_matches,
         },
+        "compiler_probes": compiler_probes,
         "environment": {
             "PATH": os.environ.get("PATH", ""),
             "SOURCE_DATE_EPOCH": os.environ.get("SOURCE_DATE_EPOCH"),

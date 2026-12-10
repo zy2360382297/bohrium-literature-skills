@@ -145,6 +145,12 @@ Also emit `nanopublications.json` and, when the task requests RDF, a lossless
 JSON-LD representation. Only emit TriG/RDF if an RDF library is available and
 the mapping has been validated.
 
+The standard-library fallback must emit both `nanopublications.json` and a
+lossless `nanopublications.jsonld` copy. Record `jsonld_generated=true`,
+`jsonld_lossless_copy=true`, and `rdf_serialized=false` unless a real RDF
+serializer has validated the graph; never describe a JSON-LD copy as a verified
+TriG or canonical nanopublication hash.
+
 Read [references/evidence-contract.md](references/evidence-contract.md) for
 source locators and honest partial statuses.
 

@@ -22,6 +22,27 @@ GENERIC_OPENERS = (
     "recently, there has been",
     "plays an important role",
 )
+COMPARISON_CUES = (
+    "compared with",
+    "in contrast",
+    "unlike",
+    "whereas",
+    "while",
+    "conversely",
+    "similarly",
+    "both",
+    "extends",
+    "differs",
+    "outperforms",
+    "underperforms",
+    "limited to",
+    "fails to",
+    "addresses",
+)
+ENUMERATION_RE = re.compile(
+    r"(?:\bfirst\b[^.]*[.!]\s*|\b(?:second|third|next|finally)\b[^.]*[.!]\s*)",
+    re.IGNORECASE,
+)
 
 
 def load_json(path: Path) -> Any:
@@ -81,6 +102,31 @@ def citation_markers(text: str) -> list[str]:
     return [match.group(0) for match in CITE_RE.finditer(text)]
 
 
+def citation_keys(markers: list[str]) -> set[str]:
+    keys: set[str] = set()
+    for marker in markers:
+        if marker.startswith("["):
+            keys.update(
+                part.strip()
+                for part in re.split(r"[,;]", marker.strip("[]"))
+                if part.strip()
+            )
+        elif marker.startswith("\\cite"):
+            inner = marker.split("{", 1)[-1].rstrip("}")
+            keys.update(part.strip() for part in inner.split(",") if part.strip())
+        else:
+            keys.add(marker)
+    return keys
+
+
+def prose_paragraphs(text: str) -> list[str]:
+    return [
+        re.sub(r"\s+", " ", paragraph).strip()
+        for paragraph in re.split(r"\n\s*\n", text)
+        if paragraph.strip()
+    ]
+
+
 def audit(result: dict[str, Any]) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -113,6 +159,37 @@ def audit(result: dict[str, Any]) -> dict[str, Any]:
     for opener in GENERIC_OPENERS:
         if opener in prose:
             warnings.append(f"generic_background_opener:{opener.replace(' ', '_')}")
+
+    paragraph_audit = []
+    for index, paragraph in enumerate(prose_paragraphs(str(related or "")), start=1):
+        markers = citation_markers(paragraph)
+        keys = citation_keys(markers)
+        words = len(re.findall(r"\b\w+\b", paragraph))
+        has_comparison = any(cue in paragraph.casefold() for cue in COMPARISON_CUES)
+        paragraph_audit.append(
+            {
+                "paragraph": index,
+                "word_count": words,
+                "citation_markers": markers,
+                "cited_works": sorted(keys),
+                "comparison_language": has_comparison,
+                "pairwise_comparison": len(keys) >= 2 and has_comparison,
+            }
+        )
+        if words >= 35 and not markers:
+            errors.append(
+                f"related_work_paragraph_{index}:uncited_substantive_paragraph"
+            )
+        elif words >= 60 and len(keys) < 2:
+            warnings.append(
+                f"related_work_paragraph_{index}:fewer_than_two_cited_works"
+            )
+        if words >= 35 and not has_comparison:
+            warnings.append(
+                f"related_work_paragraph_{index}:comparison_language_missing"
+            )
+    if related and ENUMERATION_RE.search(str(related)):
+        warnings.append("related_work:possible_sequential_paper_summary")
 
     matrix = result.get("comparison_matrix")
     if not isinstance(matrix, list) or not matrix:
@@ -253,6 +330,7 @@ def audit(result: dict[str, Any]) -> dict[str, Any]:
         "status": "passed" if not errors else "failed",
         "errors": errors,
         "warnings": warnings,
+        "paragraph_audit": paragraph_audit,
         "summary": {
             "matrix_rows": len(matrix),
             "works": len(set(work_ids)),
@@ -263,6 +341,16 @@ def audit(result: dict[str, Any]) -> dict[str, Any]:
             "citation_markers_in_prose": len(manuscript_markers),
             "mapped_citation_markers": len(mapped_markers),
             "sources": len(source_ids or sources),
+            "related_work_paragraphs": len(paragraph_audit),
+            "paragraphs_with_citations": sum(
+                bool(row["citation_markers"]) for row in paragraph_audit
+            ),
+            "paragraphs_with_comparison_language": sum(
+                bool(row["comparison_language"]) for row in paragraph_audit
+            ),
+            "pairwise_comparison_paragraphs": sum(
+                bool(row["pairwise_comparison"]) for row in paragraph_audit
+            ),
             "dimension_coverage": dict(sorted(dimension_counts.items())),
         },
     }

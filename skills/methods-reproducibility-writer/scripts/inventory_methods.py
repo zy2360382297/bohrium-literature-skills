@@ -76,7 +76,45 @@ METRIC_RE = re.compile(
     r"\s*([-+]?\d+(?:\.\d+)?\s*%?)",
     re.I,
 )
-
+PROSE_PARAMETER_LABEL = (
+    r"(?P<name>(?:random[ _-]?seed|seed|learning[ _-]?rate|batch[ _-]?size|"
+    r"weight[ _-]?decay|dropout(?:[ _-]?rate)?|temperature|pressure|"
+    r"flow[ _-]?rate|concentration|pH|sample[ _-]?size|"
+    r"training[ _-]?size|folds?|repetitions?|epochs?|steps?|iterations?|"
+    r"threshold|cutoff|precision|timeout))"
+)
+PROSE_NUMBER = (
+    r"(?P<value>[-+]?\d+(?:\.\d+)?\s*(?:%|K|degC|C|MPa|kPa|Pa|mL|L|mg|g|kg|"
+    r"um|nm|ms|s|min|h|hours?|days?|Hz|kHz|MHz|V|mA|A)?)"
+)
+PROSE_PARAMETER_PATTERNS = (
+    re.compile(
+        PROSE_PARAMETER_LABEL
+        + r"\s+(?:was|were|is|are)\s+(?:set|fixed|held|configured)\s+"
+        + r"(?:to|at)\s+" + PROSE_NUMBER,
+        re.I,
+    ),
+    re.compile(
+        PROSE_PARAMETER_LABEL
+        + r"\s+(?:was|were|is|are|=|:)\s+" + PROSE_NUMBER,
+        re.I,
+    ),
+    re.compile(
+        PROSE_PARAMETER_LABEL + r"\s+(?:of|at)\s+" + PROSE_NUMBER,
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:trained|run|executed|iterated)\s+for\s+"
+        r"(?P<value>[-+]?\d+(?:\.\d+)?)\s+"
+        r"(?P<name>epochs?|steps?|iterations?)\b",
+        re.I,
+    ),
+)
+PROSE_TEMPERATURE_RE = re.compile(
+    r"\b(?:heated|incubated|cooled|annealed|held)\s+at\s+"
+    r"(?P<value>[-+]?\d+(?:\.\d+)?)\s*(?P<unit>K|degC|C)\b",
+    re.I,
+)
 
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()
@@ -198,6 +236,17 @@ def scan_json(path: Path, text: str) -> list[dict[str, Any]]:
     return rows
 
 
+def split_parameter_value(value: Any) -> tuple[Any, str | None]:
+    text = str(clean_scalar(value) or "").strip()
+    match = re.match(
+        r"^([-+]?\d+(?:\.\d+)?)\s*([A-Za-z%?]+(?:\s+[A-Za-z]+)?)$",
+        text,
+    )
+    if match:
+        return match.group(1), match.group(2).strip()
+    return clean_scalar(value), None
+
+
 def scan_text(path: Path, text: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     parameters: list[dict[str, Any]] = []
     commands: list[dict[str, Any]] = []
@@ -217,6 +266,48 @@ def scan_text(path: Path, text: str) -> tuple[list[dict[str, Any]], list[dict[st
             if marker not in seen:
                 seen.add(marker)
                 parameters.append({"name": key, "value": clean_scalar(value), "source": str(path.resolve()), "locator": f"line {line_number_value}", "unit": None, "source_quote": line.strip()})
+        prose_matches: list[tuple[str, str, str, str]] = []
+        for pattern in PROSE_PARAMETER_PATTERNS:
+            for match in pattern.finditer(line):
+                prose_matches.append(
+                    (
+                        match.group("name"),
+                        match.group("value"),
+                        "reported_only",
+                        "verbatim_prose_report",
+                    )
+                )
+        for match in PROSE_TEMPERATURE_RE.finditer(line):
+            prose_matches.append(
+                (
+                    "temperature",
+                    f"{match.group('value')} {match.group('unit')}",
+                    "inferred_from_source",
+                    "verbatim_condition_with_inferred_label",
+                )
+            )
+        for name, raw_value, status, evidence_kind in prose_matches:
+            normalized_name = re.sub(r"[ _-]+", " ", name).strip()
+            if not normalized_name or SENSITIVE_KEY_RE.search(normalized_name):
+                continue
+            value, unit = split_parameter_value(raw_value)
+            marker = (str(path), normalized_name.casefold(), str(line_number_value))
+            if marker in seen:
+                continue
+            seen.add(marker)
+            parameters.append(
+                {
+                    "name": normalized_name,
+                    "value": value,
+                    "unit": unit,
+                    "source": str(path.resolve()),
+                    "locator": f"line {line_number_value}",
+                    "source_quote": line.strip(),
+                    "status": status,
+                    "verification": "verbatim_source_quote",
+                    "evidence_type": evidence_kind,
+                }
+            )
         command = COMMAND_RE.match(line)
         if command:
             commands.append({"command": command.group(1).strip(), "source": str(path.resolve()), "locator": f"line {line_number_value}"})

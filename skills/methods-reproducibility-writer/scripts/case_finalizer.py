@@ -1880,6 +1880,9 @@ def profile_methods(
         )
         inventory = load_json(out, {}) or {}
 
+    default_method_source = str(
+        (blocks[0] if blocks else {}).get("source_id") or "case"
+    )
     parameter_table = []
     for index, row in enumerate(inventory.get("parameters", []), start=1):
         source_path = Path(str(row.get("source") or ""))
@@ -1894,7 +1897,8 @@ def profile_methods(
                 "locator": row.get("locator"),
                 "source_quote": row.get("source_quote"),
                 "verification": row.get("verification", "exact_source_substring"),
-                "status": "verified",
+                "evidence_type": row.get("evidence_type", "file_declaration"),
+                "status": row.get("status", "verified"),
             }
         )
     if not parameter_table:
@@ -1920,9 +1924,53 @@ def profile_methods(
             "source_id": "file-" + hashlib.sha1(str(row.get("source") or "").encode()).hexdigest()[:10],
             "locator": row.get("locator"),
             "source_file": safe_path_name(Path(str(row.get("source") or ""))),
+            "evidence_type": "direct_command",
+            "completeness": "executable_command_order",
         }
         for index, row in enumerate(commands[:50], start=1)
     ]
+    if not method_steps:
+        method_cue = re.compile(
+            r"\b(?:apply|collect|compare|compute|conduct|configure|cool|"
+            r"dissolve|dry|estimate|evaluate|extract|filter|fit|grind|heat|"
+            r"incubat|inject|load|measure|mix|normalize|optimize|perform|"
+            r"pipette|preprocess|record|run|sample|select|split|standardize|"
+            r"test|train|use|validate|wash|weigh)\w*\b",
+            re.IGNORECASE,
+        )
+        seen_steps: set[tuple[str, str]] = set()
+        for block in blocks:
+            text_value = norm(str(block.get("text") or ""))
+            if len(text_value) < 18 or not method_cue.search(text_value):
+                continue
+            locator_parts = []
+            if block.get("page") is not None:
+                locator_parts.append(f"page {block.get('page')}")
+            if block.get("paragraph_id"):
+                locator_parts.append(f"paragraph {block.get('paragraph_id')}")
+            if block.get("block_id"):
+                locator_parts.append(f"block {block.get('block_id')}")
+            block_locator = "; ".join(locator_parts) or str(block.get("locator") or "source block")
+            key = (str(block.get("source_id") or ""), block_locator)
+            if key in seen_steps:
+                continue
+            seen_steps.add(key)
+            method_steps.append(
+                {
+                    "step_id": f"step-{len(method_steps) + 1:03d}",
+                    "step": text_value,
+                    "source_id": block.get("source_id") or default_method_source,
+                    "page": block.get("page"),
+                    "block_id": block.get("block_id"),
+                    "paragraph_id": block.get("paragraph_id"),
+                    "locator": block_locator,
+                    "source_quote": text_value,
+                    "evidence_type": "direct_quote",
+                    "completeness": "candidate_step_requires_semantic_ordering",
+                }
+            )
+            if len(method_steps) >= 20:
+                break
     if not method_steps:
         method_steps = [
             {
@@ -1931,6 +1979,8 @@ def profile_methods(
                 "source_id": "file-" + hashlib.sha1(str(row.get("source") or "").encode()).hexdigest()[:10],
                 "locator": row.get("locator"),
                 "source_quote": row.get("source_quote"),
+                "evidence_type": "direct_quote",
+                "completeness": "candidate_step_requires_semantic_ordering",
             }
             for index, row in enumerate(sections.get("workflow", [])[:20], start=1)
             if row.get("locator") != "not_reported"
@@ -1952,7 +2002,6 @@ def profile_methods(
         "environment_reproducibility": "environment_reproducibility",
         "limitations_and_validation": "limitations_and_validation",
     }
-    default_method_source = str((blocks[0] if blocks else {}).get("source_id") or "case")
     checklist = [
         {
             "item": requirement,
@@ -1966,6 +2015,21 @@ def profile_methods(
     conflicts = inventory.get("conflicts", [])
     needs_confirm = inventory.get("needs_confirm", [])
     facts = inventory.get("facts", [])
+    method_sequence = {
+        "declared_steps": len(method_steps),
+        "executable_command_steps": sum(
+            row.get("completeness") == "executable_command_order"
+            for row in method_steps
+        ),
+        "candidate_steps_requiring_review": sum(
+            row.get("completeness") == "candidate_step_requires_semantic_ordering"
+            for row in method_steps
+        ),
+        "semantic_ordering_verified": bool(method_steps) and all(
+            row.get("completeness") == "executable_command_order"
+            for row in method_steps
+        ),
+    }
 
     def method_evidence_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         normalized = []
@@ -1985,6 +2049,7 @@ def profile_methods(
     fields = {
         "parameter_table": parameter_table,
         "method_steps": method_steps,
+        "method_sequence": method_sequence,
         "method_sections": sections,
         "section_completeness": section_completeness,
         "environment": environment_parameters,
@@ -2010,6 +2075,7 @@ def profile_methods(
         "methods.md": inventory.get("chapter_markdown", ""),
         "parameters.md": "\n".join(parameter_md_lines) + "\n",
         "hyperparameters.json": parameter_table,
+        "method-sequence.json": method_sequence,
         "method-sections.json": sections,
         "facts.json": facts,
         "conflicts.json": conflicts,
@@ -2265,6 +2331,88 @@ def default_value(name: str) -> Any:
     return []
 
 
+CONTRACT_ALIAS_GROUPS = (
+    {"translations", "translationrows", "translationresults", "bilingualrows", "segments"},
+    {"sections", "sectionstructure", "documentsections", "sectionlist"},
+    {"tables", "tablestructure", "documenttables", "tablelist"},
+    {"figures", "figurelist", "documentfigures"},
+    {"formulas", "equations", "equationlist", "formulalist"},
+    {"references", "bibliography", "bibliographyentries", "referenceentries"},
+    {"evidencemap", "evidence", "claimevidence", "claimevidencemap", "claims"},
+    {"notes", "sectionnotes", "knowledgenotes", "summaries"},
+    {"papercard", "card"},
+    {"methodsteps", "methods", "steps", "procedure", "workflow"},
+    {"buildcommands", "compilecommands", "commands", "buildlog"},
+    {"sourcefiles", "latexsources", "editablefiles"},
+    {"nodes", "entities", "graphnodes"},
+    {"edges", "relations", "graphedges"},
+    {"queries", "graphqueries", "cypherqueries"},
+    {"deliverable", "manuscript", "outputdocument", "finaldocument"},
+)
+
+
+def normalized_field_name(name: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(name).casefold())
+
+
+CONTRACT_ALIAS_INDEX = {
+    alias: group
+    for group in CONTRACT_ALIAS_GROUPS
+    for alias in group
+}
+
+
+def value_has_content(value: Any) -> bool:
+    """Return true only when a value has substantive, recursively non-empty content."""
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        return any(value_has_content(child) for child in value.values())
+    if isinstance(value, (list, tuple, set)):
+        return any(value_has_content(child) for child in value)
+    return True
+
+
+def matching_field_value(name: str, source: dict[str, Any]) -> Any:
+    wanted = normalized_field_name(name)
+    wanted_group = CONTRACT_ALIAS_INDEX.get(wanted)
+    direct = source.get(name)
+    if value_has_content(direct):
+        return direct
+    for key, value in source.items():
+        normalized = normalized_field_name(key)
+        if not value_has_content(value):
+            continue
+        if normalized == wanted:
+            return value
+        if wanted_group is not None and normalized in wanted_group:
+            return value
+    return None
+
+
+def merge_contract_values(
+    result: dict[str, Any],
+    contract: Any,
+    sources: list[dict[str, Any]],
+) -> None:
+    """Fill empty contract values from real artifacts without overriding substantive work."""
+    for name in contract_names(contract):
+        current = result.get(name)
+        if value_has_content(current):
+            continue
+        replacement = None
+        for source in sources:
+            if not isinstance(source, dict):
+                continue
+            replacement = matching_field_value(name, source)
+            if value_has_content(replacement):
+                break
+        if value_has_content(replacement):
+            result[name] = replacement
+        elif name not in result or current is None:
+            result[name] = default_value(name)
 def collect_locator_rows(value: Any) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     if isinstance(value, dict):
@@ -2344,6 +2492,19 @@ def quality_gate(
         requirements["claim_evidence_map"] = bool(result.get("claim_evidence_map") or result.get("evidence_map"))
     elif profile == "methods":
         requirements["method_steps"] = bool(result.get("method_steps"))
+        requirements["ordered_step_sequence"] = bool(
+            (result.get("method_sequence") or {}).get("semantic_ordering_verified")
+        )
+        parameter_rows = [
+            row for row in result.get("parameter_table", [])
+            if isinstance(row, dict)
+            and row.get("status") not in {None, "", "needs_confirm", "missing"}
+        ]
+        requirements["parameter_provenance"] = bool(parameter_rows) and all(
+            row.get("source_quote")
+            and row.get("locator")
+            for row in parameter_rows
+        )
         requirements["parameters_environment_or_data"] = bool(
             result.get("parameter_table") or result.get("environment") or result.get("datasets")
         )
@@ -2467,6 +2628,9 @@ def main() -> int:
             "format_spec_checklist",
             writing_package["format-spec-checklist.json"],
         )
+    document_fields, _ = profile_parsing(document, blocks)
+    for name, value in document_fields.items():
+        fields.setdefault(name, value)
     result = existing
     result["case_id"] = case_id
     result.setdefault("status", "partial")
@@ -2475,15 +2639,13 @@ def main() -> int:
     result.setdefault("change_records", [])
     if contract is not None:
         result["output_contract"] = contract
-    for name in contract_names(contract):
-        if name not in result or result.get(name) is None:
-            result[name] = fields.get(name, default_value(name))
     for name, value in fields.items():
-        if name not in result or result.get(name) in (None, "", [], {}):
+        if not value_has_content(result.get(name)):
             result[name] = value
     for name, value in semantic.items():
-        if name not in result or result.get(name) in (None, "", [], {}):
+        if not value_has_content(result.get(name)):
             result[name] = value
+    merge_contract_values(result, contract, [fields, semantic, document_fields])
     contract_extras = result.get("contract_extras")
     if not isinstance(contract_extras, dict):
         contract_extras = {}
@@ -2524,7 +2686,7 @@ def main() -> int:
     contract_completeness = []
     for name in contract_fields:
         value = result.get(name)
-        is_present = value not in (None, "", [], {})
+        is_present = value_has_content(value)
         if name in {"uncertainty", "change_records"} and gate["state"] in {"success", "partial"}:
             is_present = True
         contract_completeness.append(
@@ -2658,7 +2820,7 @@ def main() -> int:
                 "contract_declared": contract is not None,
                 "contract_empty_or_null": [
                     name for name in contract_names(contract)
-                    if name not in result or result.get(name) is None
+                    if not value_has_content(result.get(name))
                 ],
                 "locator_records": len(locator_rows),
                 "source_count": len(sources),
