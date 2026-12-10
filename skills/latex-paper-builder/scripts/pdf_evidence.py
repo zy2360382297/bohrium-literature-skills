@@ -1521,12 +1521,34 @@ def extract_reference_entries(
     if heading_index is None:
         return []
 
+    heading = ordered[heading_index]
+    heading_page = heading.get("page")
+    heading_bbox = heading.get("bbox")
+    heading_y = None
+    if isinstance(heading_bbox, list) and len(heading_bbox) >= 4:
+        try:
+            heading_y = float(heading_bbox[3])
+        except (TypeError, ValueError):
+            heading_y = None
+
     entries: list[dict[str, Any]] = []
     for row in ordered[heading_index + 1 :]:
         if row.get("kind") == "margin":
             continue
         if row.get("kind") == "heading":
             break
+        # A references heading is usually in the final column. Blocks in another
+        # column above it are body text, not bibliography entries, even when the
+        # page-order traversal visits them after the heading.
+        row_page = row.get("page")
+        if heading_page is not None and row_page == heading_page and heading_y is not None:
+            row_bbox = row.get("bbox")
+            if isinstance(row_bbox, list) and len(row_bbox) >= 4:
+                try:
+                    if float(row_bbox[1]) < heading_y - 4.0:
+                        continue
+                except (TypeError, ValueError):
+                    pass
         text = row.get("text", "").strip()
         if not text:
             continue

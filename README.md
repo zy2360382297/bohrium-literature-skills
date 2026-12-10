@@ -45,10 +45,10 @@ inside each `SKILL.md` and its `references/evidence-contract.md`.
   source-to-target paragraph alignment.
 - Structured notes require section anchors, paper-card fields, and explicit
   unresolved items.
-- Nanopublications use atomic assertions plus quote and locator audits.
+- Nanopublications use atomic assertions plus quote and locator audits, deterministic TriG/N-Quads reification, JSON-LD, exact character spans, and block hashes.
 - Knowledge graphs isolate entities by source paper, reject unproven
-  cross-paper aliases, retain conflicts, execute real queries, and render an
-  SVG preview.
+  cross-paper aliases, retain conflicts, expose finding/value/table-row nodes,
+  execute answered/empty/unable queries, and render an SVG preview.
 - Citation management performs conservative DOI/title-first-author-year
   deduplication, citation-key synchronization, first-appearance numeric
   renumbering, BibTeX/RIS/CSL-JSON export, and final manuscript-bibliography
@@ -56,19 +56,23 @@ inside each `SKILL.md` and its `references/evidence-contract.md`.
 - Methods extraction covers workflow, experimental setup, data/splits,
   baselines/metrics, environment/reproducibility, and limitations/validation,
   with verbatim locators and conflict reporting.
-- LaTeX builds record compiler diagnostics, clean-rebuild hashes, and a real
-  first-page preview when a renderer is available.
+- LaTeX builds record compiler diagnostics, clean-rebuild hashes, and real
+  rendered previews for the first page and up to eight pages when a renderer is
+  available.
 - New prose parameter extraction preserves source quotes and distinguishes
   reported-only values from labels inferred from explicit experimental text.
 - Citation claim checks keep metadata matching separate from semantic support;
   local-only matches are honestly classified as `unverified`.
 - Related-work audits now report paragraph-level citation coverage and
   pairwise comparison language.
-- Nanopublication fallback emits a lossless JSON-LD copy while recording that
-  no validated RDF triple serializer was available.
-- The current regression suite passes 53 tests, including end-to-end contract,
-  citation, methods, graph, LaTeX, translation-token, and unsourced-claim
-  checks. These are engineering tests, not formal-case scores.
+- Nanopublication output includes deterministic TriG and N-Quads serialization;
+  syntax is machine-checked, while scientific entailment and canonical identity
+  remain explicitly review-required.
+- The current regression suite passes 59 tests, including end-to-end contract,
+  citation, methods, graph nodes/queries, LaTeX rebuild hashes, translation-token,
+  and unsourced-claim checks. These are engineering tests, not formal-case scores.
+- On 2026-12-10, all ten packages passed the official Playground CLI dry-run,
+  and the native JSONL agent trace passed `playground trace validate`.
 
 ## Runtime dependencies
 

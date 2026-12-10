@@ -20,10 +20,10 @@ editable binary artifact is produced, retain a real rendered PDF/PNG preview.
 
 ## One-command bootstrap (recommended)
 
-Run the deterministic bootstrap first. It preserves the live output
-contract, attempts evidence extraction, finalizes truthful artifacts, and
-always returns with a readable `result.json` even if an optional backend
-fails:
+Run the deterministic bootstrap first. It preserves the live output contract,
+attempts evidence extraction, finalizes truthful artifacts, and always leaves a
+readable `result.json` even if an optional backend fails. Do not stop after the
+baseline: refine it from the actual source evidence.
 
 ```bash
 python3 /skills/weekly-skill/scripts/run_case.py \
@@ -32,9 +32,8 @@ python3 /skills/weekly-skill/scripts/run_case.py \
   --work /app/work --out /app/output
 ```
 
-Inspect `/app/output/run-command-log.json`, then refine the semantic
-content from actual evidence. The detailed contract-safe baseline below
-remains valid when the caller needs each step separately.
+Inspect `/app/output/run-command-log.json`, then inspect the source evidence and
+`quality.missing` before treating the result as final.
 
 Deliver compilable source, not a static facsimile. Preserve the template and
 record the build environment.
@@ -69,11 +68,14 @@ all requested source/evidence products exist.
 4. Adapt content with source-linked edits. Protect equations, numbers, units,
    citations, labels, and figure/table mappings.
 5. Compile using the declared engine. When absent, try `latexmk -pdf`, then
-   `pdflatex` plus `bibtex`/`biber` plus two more LaTeX passes. Record each
-   command and exit code.
+   `xelatex`/`lualatex`/`pdflatex` with `bibtex`/`biber`, then Tectonic via a
+   `tectonic` command or an absolute `TECTONIC` executable. Record each command
+   and exit code; Tectonic uses `--keep-logs --reruns 2`.
 6. Diagnose the first root error using the `.log`; fix and rebuild. Do not hide
    overflow with font scaling or clipping.
-7. Render at least the first PDF page to PNG when a renderer is available.
+7. Render the first PDF page and up to eight pages to PNG when a renderer is
+   available. Retain `preview_files`, page count, image hashes, and the actual
+   build log; never substitute a source screenshot for a PDF render.
 8. Verify that the `.tex`, `.bib`, assets, compiled PDF, build log, and source map
    are present and internally consistent.
 
@@ -94,8 +96,8 @@ all requested source/evidence products exist.
    from a different working copy.
 7. Run a second clean build in an empty build directory when practical and
    record whether the resulting PDF hash is identical. A different hash must be
-   investigated and disclosed; it does not automatically imply scientific
-   mismatch.
+   investigated and disclosed. Also compare normalized extracted text so
+   metadata-only hash drift is not confused with changed scientific content.
 8. Inspect the rendered affected pages for clipping, overlap, missing fonts,
    table overflow, and equation errors. Never claim visual success without
    opening a real render.
@@ -113,6 +115,10 @@ Write `/app/output/result.json` with all original contract fields and:
 - `citation_checks`
 - `source_map`
 - `preview_files`
+- `preview_hashes`
+- `build_log`
+- `build_diagnostics`
+- `clean_rebuild`
 - `uncertainty`
 - `change_records`
 - `status`

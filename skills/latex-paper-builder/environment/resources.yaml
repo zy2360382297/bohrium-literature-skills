@@ -31,6 +31,9 @@ system_tools:
   - name: latexmk
     required: false
     fallback: use pdflatex/bibtex or retain source and build logs
+  - name: tectonic
+    required: false
+    fallback: set TECTONIC to an installed executable; otherwise use an available latexmk, pdflatex, xelatex, or lualatex
 
 degradation:
   - when: optional parser or OCR is unavailable

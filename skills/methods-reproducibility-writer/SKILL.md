@@ -20,10 +20,10 @@ editable binary artifact is produced, retain a real rendered PDF/PNG preview.
 
 ## One-command bootstrap (recommended)
 
-Run the deterministic bootstrap first. It preserves the live output
-contract, attempts evidence extraction, finalizes truthful artifacts, and
-always returns with a readable `result.json` even if an optional backend
-fails:
+Run the deterministic bootstrap first. It preserves the live output contract,
+attempts evidence extraction, finalizes truthful artifacts, and always leaves a
+readable `result.json` even if an optional backend fails. Do not stop after the
+baseline: refine it from the actual source evidence.
 
 ```bash
 python3 /skills/weekly-skill/scripts/run_case.py \
@@ -32,9 +32,8 @@ python3 /skills/weekly-skill/scripts/run_case.py \
   --work /app/work --out /app/output
 ```
 
-Inspect `/app/output/run-command-log.json`, then refine the semantic
-content from actual evidence. The detailed contract-safe baseline below
-remains valid when the caller needs each step separately.
+Inspect `/app/output/run-command-log.json`, then inspect the source evidence and
+`quality.missing` before treating the result as final.
 
 Write an exact, executable account of what was done. Capture absence as a fact.
 
@@ -112,6 +111,12 @@ found only in prose but absent from config/log/code are `reported_only`; values
 with no source are `needs_confirm`. Preserve conflicting values from different
 files rather than averaging or silently choosing one.
 
+Run the finalizer's mechanical numeric gate. `numeric-provenance.json` must list
+every checked output path/value and `unsupported_numeric_values`; a non-empty
+list blocks `success`. `provenance-coverage.json` reports whether each
+parameter, step, baseline, and limitation has a source id, locator, and quote.
+Do not clear an unsupported value unless the evidence has actually been fixed.
+
 ## Outputs
 
 Write `/app/output/result.json` with all live-contract fields and:
@@ -121,6 +126,8 @@ Write `/app/output/result.json` with all live-contract fields and:
 - `steps`
 - `parameter_table`
 - `dataset_split`
+- `numeric_provenance`
+- `provenance_coverage`
 - `baselines`
 - `reproducibility_checklist`
 - `missing_information`

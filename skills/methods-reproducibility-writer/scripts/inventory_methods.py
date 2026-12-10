@@ -21,6 +21,10 @@ SENSITIVE_KEY_RE = re.compile(
     r"(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)",
     re.IGNORECASE,
 )
+REFERENCE_PATH_RE = re.compile(
+    r"(?:^|[\\/_.-])(?:refs?|references?|bibliography|citation)(?:[\\/_.-]|$)|参考文献",
+    re.IGNORECASE,
+)
 ASSIGNMENT_RE = re.compile(
     r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.\-]{1,80})\s*[:=]\s*"
     r"(\"[^\"]*\"|'[^']*'|[^#\s,;]+)"
@@ -148,7 +152,7 @@ def discover_inputs(case_path: Path, case_data: Any, output: Path) -> list[Path]
             continue
         resolved = path.resolve()
         try:
-            resolved.relative_to(output.resolve())
+            resolved.relative_to(output.parent.resolve())
             continue
         except ValueError:
             pass
@@ -192,6 +196,22 @@ def line_number(text: str, offset: int) -> int:
 def section_at(text: str, offset: int) -> str:
     headings = list(re.finditer(r"(?m)^\s{0,3}(?:#{1,6}\s+.+|(?:\d+(?:\.\d+)*)[.)]?\s+[A-Z\u4e00-\u9fff][^\n]{0,100})$", text[:offset]))
     return headings[-1].group(0).strip("# ").strip() if headings else ""
+
+
+def is_reference_like(path: Path, text: str) -> bool:
+    source = str(path).replace("\\", "/")
+    if REFERENCE_PATH_RE.search(source):
+        return True
+    value = text.strip()
+    if re.match(r"^(?:references?|bibliography)\s*$", value, re.IGNORECASE):
+        return True
+    if re.match(r"^\[\d+\]\s+", value):
+        return True
+    if re.search(r"\b10\.\d{4,9}/[-._;()/:A-Za-z0-9]+\b", value):
+        return True
+    if re.search(r"\bet al\.", value, re.IGNORECASE) and re.search(r"\b(?:19|20)\d{2}\b", value):
+        return True
+    return False
 
 
 def sentence_rows(path: Path, text: str) -> list[dict[str, Any]]:
@@ -252,6 +272,8 @@ def scan_text(path: Path, text: str) -> tuple[list[dict[str, Any]], list[dict[st
     commands: list[dict[str, Any]] = []
     seen: set[tuple[str, str, str]] = set()
     for line_number_value, line in enumerate(text.splitlines(), start=1):
+        if is_reference_like(path, line):
+            continue
         assignment = ASSIGNMENT_RE.match(line)
         if assignment and not SENSITIVE_KEY_RE.search(assignment.group(1)):
             key, value = assignment.group(1), clean_scalar(assignment.group(2))
@@ -405,6 +427,8 @@ def main() -> int:
     files: list[dict[str, Any]] = []
     warnings: list[str] = []
     for path in inputs:
+        if is_reference_like(path, ""):
+            continue
         try:
             text = path.read_text(encoding="utf-8-sig", errors="replace")
         except Exception as exc:
@@ -415,7 +439,11 @@ def main() -> int:
         text_parameters, text_commands = scan_text(path, text)
         parameters.extend(text_parameters)
         commands.extend(text_commands)
-        evidence_rows.extend(sentence_rows(path, text))
+        evidence_rows.extend(
+            row
+            for row in sentence_rows(path, text)
+            if not is_reference_like(path, row["text"])
+        )
 
     block_count = 0
     if args.blocks:
@@ -433,8 +461,10 @@ def main() -> int:
                 text_value = str(block.get("text") or "").strip()
                 if len(text_value) < 18:
                     continue
-                block_count += 1
                 source_value = str(block.get("source_file") or block.get("path") or block.get("source_id") or "evidence-source")
+                if is_reference_like(Path(source_value), text_value):
+                    continue
+                block_count += 1
                 locator_parts = []
                 if block.get("page") is not None:
                     locator_parts.append(f"page {block.get('page')}")

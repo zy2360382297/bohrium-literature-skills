@@ -20,10 +20,10 @@ editable binary artifact is produced, retain a real rendered PDF/PNG preview.
 
 ## One-command bootstrap (recommended)
 
-Run the deterministic bootstrap first. It preserves the live output
-contract, attempts evidence extraction, finalizes truthful artifacts, and
-always returns with a readable `result.json` even if an optional backend
-fails:
+Run the deterministic bootstrap first. It preserves the live output contract,
+attempts evidence extraction, finalizes truthful artifacts, and always leaves a
+readable `result.json` even if an optional backend fails. Do not stop after the
+baseline: refine it from the actual source evidence.
 
 ```bash
 python3 /skills/weekly-skill/scripts/run_case.py \
@@ -32,9 +32,8 @@ python3 /skills/weekly-skill/scripts/run_case.py \
   --work /app/work --out /app/output
 ```
 
-Inspect `/app/output/run-command-log.json`, then refine the semantic
-content from actual evidence. The detailed contract-safe baseline below
-remains valid when the caller needs each step separately.
+Inspect `/app/output/run-command-log.json`, then inspect the source evidence and
+`quality.missing` before treating the result as final.
 
 Build a research narrative from supplied evidence. Compare papers by problem,
 method, data, and evaluation rather than concatenating abstracts.
@@ -76,6 +75,14 @@ replacing them with a custom schema.
    supports it. Include scope and caveats.
 7. Verify citation markers and reference metadata before finalizing.
 
+Emit a pairwise comparison for every work pair in `comparison_matrix`. Record
+which dimensions are reported by both works and which are absent; absence is a
+gap in evidence, not proof that one work is worse. Each research gap must carry
+an `evidence_chain`: use at least two linked source spans when available, or set
+`support_status: single_evidence_needs_confirmation`/`not_reported`. Each
+contribution must identify its method, result, figure, or table anchor and map
+one-to-one into `claim_evidence_map`.
+
 ## Four-part manuscript structure
 
 Write four visibly connected parts:
@@ -104,6 +111,7 @@ Write `/app/output/result.json` with all original contract fields and:
 - `background`
 - `related_work`
 - `comparison_matrix`
+- `pairwise_comparisons`
 - `research_gap`
 - `contributions`
 - `claim_evidence_map`
@@ -114,7 +122,8 @@ Write `/app/output/result.json` with all original contract fields and:
 - `status`
 
 Also write `draft.md` and `related_work_matrix.json` when useful. Every factual
-comparison must point to a supplied source span.
+comparison must point to a supplied source span. Write
+`pairwise-comparison.json` as the reviewable comparison ledger.
 
 ## Quality checks
 

@@ -79,15 +79,24 @@ def has_locator(item: Any) -> bool:
     )
     has_position = any(
         item.get(key) not in (None, "", [], {})
-        for key in ("page", "paragraph_id", "locator", "bbox", "table_id")
+        for key in (
+            "page",
+            "paragraph_id",
+            "block_id",
+            "char_start",
+            "char_end",
+            "locator",
+            "bbox",
+            "table_id",
+        )
     )
     return has_source and has_position
 
 
-def load_block_corpus(path: Path | None) -> list[str]:
+def load_block_corpus(path: Path | None) -> list[dict[str, Any]]:
     if path is None or not path.exists():
         return []
-    rows: list[str] = []
+    rows: list[dict[str, Any]] = []
     for line in path.read_text(encoding="utf-8-sig").splitlines():
         if not line.strip():
             continue
@@ -95,17 +104,78 @@ def load_block_corpus(path: Path | None) -> list[str]:
             row = json.loads(line)
         except json.JSONDecodeError:
             continue
-        text = row.get("text")
-        if isinstance(text, str) and text.strip():
-            rows.append(normalized(text))
+        if isinstance(row, dict) and isinstance(row.get("text"), str):
+            rows.append(row)
     return rows
 
 
-def quote_is_present(quote: str, corpus: list[str]) -> bool:
+def block_text(block: dict[str, Any]) -> str:
+    return " ".join(str(block.get("text") or "").split())
+
+
+def block_sha256(block: dict[str, Any]) -> str:
+    return hashlib.sha256(block_text(block).encode("utf-8")).hexdigest()
+
+
+def locator_values_match(block: dict[str, Any], evidence: dict[str, Any]) -> bool:
+    source_id = str(evidence.get("source_id") or "").strip()
+    block_source = str(block.get("source_id") or "").strip()
+    if source_id and block_source and source_id != block_source:
+        return False
+    for key in ("block_id", "paragraph_id", "page", "table_id"):
+        expected = evidence.get(key)
+        if expected not in (None, "", [], {}):
+            if str(block.get(key) or "").strip() != str(expected).strip():
+                return False
+    return True
+
+
+def verify_quote_span(
+    evidence: dict[str, Any],
+    corpus: list[dict[str, Any]],
+) -> tuple[bool, bool, list[str]]:
+    """Return (quote_ok, span_ok, errors) for the supplied evidence."""
+    quote = str(evidence.get("quote") or "")
     if not corpus:
-        return True
-    needle = normalized(quote)
-    return any(needle in block for block in corpus)
+        return True, False, []
+    candidates = [block for block in corpus if locator_values_match(block, evidence)]
+    if not candidates:
+        return False, False, ["quote_block_not_found"]
+
+    errors: list[str] = []
+    quote_ok = False
+    span_ok = False
+    start = evidence.get("char_start")
+    end = evidence.get("char_end")
+    has_start = start not in (None, "")
+    has_end = end not in (None, "")
+    if has_start != has_end:
+        errors.append("char_span_requires_both_offsets")
+    for block in candidates:
+        text = block_text(block)
+        expected_hash = str(evidence.get("block_text_sha256") or "").strip()
+        if expected_hash and expected_hash != block_sha256(block):
+            continue
+        if has_start and has_end:
+            try:
+                start_int = int(start)
+                end_int = int(end)
+            except (TypeError, ValueError):
+                errors.append("char_span_offsets_must_be_integers")
+                continue
+            if start_int < 0 or end_int <= start_int or end_int > len(text):
+                errors.append("char_span_out_of_bounds")
+                continue
+            span_ok = True
+            if text[start_int:end_int] == quote:
+                quote_ok = True
+                break
+        elif quote and quote in text:
+            quote_ok = True
+            break
+    if not quote_ok and "quote_not_exact_at_char_span" not in errors:
+        errors.append("quote_not_exact_at_char_span")
+    return quote_ok, span_ok, errors
 
 
 def source_ids(result: dict[str, Any]) -> set[str]:
@@ -130,10 +200,37 @@ def audit(
         rows = []
 
     known_sources = source_ids(result)
+    source_rows = [
+        source for source in result.get("sources", []) if isinstance(source, dict)
+    ]
+    source_id_counts = Counter(
+        str(source.get("source_id"))
+        for source in source_rows
+        if source.get("source_id")
+    )
+    duplicate_sources = sorted(
+        key for key, count in source_id_counts.items() if count > 1
+    )
+    if duplicate_sources:
+        errors.append("duplicate_source_ids:" + ",".join(duplicate_sources))
+    hash_complete_sources = 0
+    for source in source_rows:
+        content_hash = str(source.get("content_sha256") or "").strip()
+        extracted_hash = str(source.get("extracted_text_sha256") or "").strip()
+        if content_hash and extracted_hash:
+            hash_complete_sources += 1
+        else:
+            warnings.append(
+                f"source:{source.get('source_id')}:content_or_extracted_hash_missing"
+            )
+
     signatures: list[tuple[str, str, str]] = []
     ids: list[str] = []
     relation_counts: Counter[str] = Counter()
     evidence_types: Counter[str] = Counter()
+    exact_span_rows = 0
+    block_hash_rows = 0
+    semantic_support_unchecked = 0
 
     for index, row in enumerate(rows):
         prefix = f"nanopublications[{index}]"
@@ -187,8 +284,30 @@ def audit(
             errors.append(f"{prefix}:verbatim_quote_missing")
         elif len(quote) > max_quote_chars:
             errors.append(f"{prefix}:quote_exceeds_minimal_span_limit")
-        elif not quote_is_present(quote, corpus):
-            errors.append(f"{prefix}:quote_not_found_in_blocks")
+        else:
+            quote_ok, span_ok, span_errors = verify_quote_span(evidence, corpus)
+            errors.extend(f"{prefix}:{error}" for error in span_errors)
+            if corpus and not span_ok:
+                errors.append(f"{prefix}:exact_char_span_required")
+            if span_ok:
+                exact_span_rows += 1
+            block_hash = str(evidence.get("block_text_sha256") or "").strip()
+            if corpus and not block_hash:
+                errors.append(f"{prefix}:block_text_sha256_missing")
+            elif block_hash:
+                block_hash_rows += 1
+            if not quote_ok:
+                errors.append(f"{prefix}:quote_not_found_in_blocks")
+
+        semantic_checked = evidence.get("semantic_support_checked")
+        if not isinstance(semantic_checked, bool):
+            errors.append(f"{prefix}:semantic_support_checked_must_be_boolean")
+        elif semantic_checked:
+            warnings.append(
+                f"{prefix}:semantic_support_claimed_true_but_not_automatically_verified"
+            )
+        else:
+            semantic_support_unchecked += 1
 
         evidence_type = str(evidence.get("evidence_type") or "").strip().lower()
         if evidence_type not in {"direct", "indirect", "inference", "visual"}:
@@ -259,6 +378,11 @@ def audit(
             "relation_counts": dict(sorted(relation_counts.items())),
             "evidence_types": dict(sorted(evidence_types.items())),
             "quote_substring_checked": bool(corpus),
+            "exact_char_span_rows": exact_span_rows,
+            "block_hash_rows": block_hash_rows,
+            "semantic_support_unchecked": semantic_support_unchecked,
+            "sources_with_both_hashes": hash_complete_sources,
+            "source_count": len(source_rows),
         },
     }
 

@@ -20,10 +20,16 @@ Preserve scope words such as `in the tested cohort`, `at 353 K`, `for 2 h`,
 
 ## Evidence
 
-- `source_id`, plus one of `page`, `paragraph_id`, `locator`, `table_id`, or
-  `bbox`.
-- A short verbatim `quote`. Prefer the smallest span that contains the subject,
-  relation, outcome, direction, and reported condition.
+- `source_id`, plus one of `block_id`, `paragraph_id`, `page`, `locator`,
+  `table_id`, or `bbox`.
+- A short verbatim `quote`, `char_start`, and `char_end`. Offsets index the
+  block text after `collapse_whitespace_v1`; the slice must equal the quote
+  exactly. Prefer the smallest span that contains the subject, relation,
+  outcome, direction, and reported condition.
+- `block_text_sha256`: SHA-256 of that normalized block text. Use it to detect
+  stale or mismatched evidence offsets.
+- `semantic_support_checked: false` until a reviewer confirms that the quoted
+  passage entails the assertion. A substring match proves location, not entailment.
 - `evidence_type`: `direct`, `indirect`, `inference`, or `visual`.
 - `supports`: `yes`, `partial`, or `contradicts`.
 - For tables and figures, add the table/figure id and row, column, panel, or
@@ -41,6 +47,10 @@ Preserve scope words such as `in the tested cohort`, `at 353 K`, `for 2 h`,
 
 Local IDs are deterministic digests of the assertion and evidence locator. Never
 call them canonical nanopublication hashes.
+
+Every source row must retain `content_sha256` for the original file and
+`extracted_text_sha256` for the evidence text derived from that source. Treat a
+missing hash as incomplete provenance.
 
 ## Controlled predicates
 

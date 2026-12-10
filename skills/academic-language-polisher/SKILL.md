@@ -20,10 +20,10 @@ editable binary artifact is produced, retain a real rendered PDF/PNG preview.
 
 ## One-command bootstrap (recommended)
 
-Run the deterministic bootstrap first. It preserves the live output
-contract, attempts evidence extraction, finalizes truthful artifacts, and
-always returns with a readable `result.json` even if an optional backend
-fails:
+Run the deterministic bootstrap first. It preserves the live output contract,
+attempts evidence extraction, finalizes truthful artifacts, and always leaves a
+readable `result.json` even if an optional backend fails. Do not stop after the
+baseline: refine it from the actual source evidence.
 
 ```bash
 python3 /skills/weekly-skill/scripts/run_case.py \
@@ -32,9 +32,8 @@ python3 /skills/weekly-skill/scripts/run_case.py \
   --work /app/work --out /app/output
 ```
 
-Inspect `/app/output/run-command-log.json`, then refine the semantic
-content from actual evidence. The detailed contract-safe baseline below
-remains valid when the caller needs each step separately.
+Inspect `/app/output/run-command-log.json`, then inspect the source evidence and
+`quality.missing` before treating the result as final.
 
 Improve language without changing the science. Treat every substantive
 alteration as a reviewable edit.
@@ -125,8 +124,11 @@ sentences containing negation, quantities, conditions, or causal claims.
 Write `/app/output/result.json` with all `output_contract` fields and:
 
 - `revised_text`
+- `polished_text` (contract-compatible synonym; keep both equal when present)
 - `paragraph_revisions`
 - `edit_log`
+- `edits` (contract-compatible synonym; keep both equal when present)
+- `hedge_changes`
 - `protected_content_checks`
 - `terminology`
 - `sources`
@@ -134,8 +136,8 @@ Write `/app/output/result.json` with all `output_contract` fields and:
 - `change_records`
 - `status`
 
-Also write `revised.md` and `edit_log.jsonl`. Keep the original text unchanged
-when a requested edit cannot be made safely.
+Also write `revised.md`, `polished.md`, `edit_log.jsonl`, and `terminology.md`.
+Keep the original text unchanged when a requested edit cannot be made safely.
 
 ## Checks
 
@@ -164,6 +166,27 @@ when a requested edit cannot be made safely.
 
 Read [references/evidence-contract.md](references/evidence-contract.md) for
 result and provenance rules.
+
+## Optional Vale audit
+
+When Vale is available, run it as an advisory language check after the
+meaning-preserving audit:
+
+```bash
+python3 scripts/audit_polish.py \
+  --source /app/work/source.md \
+  --revised /app/output/polished.md \
+  --result /app/output/result.json \
+  --out /app/output/polish-audit.json \
+  --vale "${VALE:-vale}"
+```
+
+Set `VALE` to an installed executable when it is not on `PATH`. Preserve the
+`external_lints.vale` section in the audit. Vale findings are advisory: never
+accept a suggestion that changes a protected number, citation, negation,
+qualifier, or scientific claim without source review. If Vale is unavailable or
+returns invalid JSON, record the exact reason and continue with the internal
+protected-content audit.
 
 ## Example (illustrative only)
 

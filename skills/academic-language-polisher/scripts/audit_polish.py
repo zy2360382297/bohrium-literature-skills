@@ -5,7 +5,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -74,8 +78,101 @@ def load_edit_log(path: Path | None, result: dict[str, Any]) -> list[dict[str, A
         if isinstance(data, dict):
             data = data.get("edit_log", [])
         return [row for row in data if isinstance(row, dict)]
-    rows = result.get("edit_log")
+    rows = result.get("edit_log") or result.get("edits")
     return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
+def find_vale(explicit: str | None) -> str | None:
+    """Resolve Vale without making it a hard runtime dependency."""
+    for candidate in (explicit, os.environ.get("VALE")):
+        if not candidate:
+            continue
+        resolved = shutil.which(candidate)
+        if resolved:
+            return resolved
+        path = Path(candidate).expanduser()
+        if path.is_file():
+            return str(path.resolve())
+    return shutil.which("vale")
+
+
+def run_vale(revised: str, explicit: str | None) -> dict[str, Any]:
+    """Run advisory Vale checks and preserve machine-readable findings."""
+    executable = find_vale(explicit)
+    if not executable:
+        return {
+            "status": "skipped",
+            "reason": "vale_not_found",
+            "handler": "install Vale or pass --vale /path/to/vale",
+        }
+    with tempfile.TemporaryDirectory(prefix="academic-polish-vale-") as temporary:
+        root = Path(temporary)
+        document = root / "revised.md"
+        config = root / "vale.ini"
+        document.write_text(revised, encoding="utf-8")
+        config.write_text(
+            "MinAlertLevel = suggestion\n"
+            "\n"
+            "[*]\n"
+            "BasedOnStyles = Vale\n"
+            "Vale.Spelling = NO\n",
+            encoding="utf-8",
+        )
+        try:
+            process = subprocess.run(
+                [
+                    executable,
+                    f"--config={config}",
+                    "--output=JSON",
+                    str(document),
+                ],
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                capture_output=True,
+                timeout=60,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {
+                "status": "degraded",
+                "reason": f"{type(exc).__name__}: {exc}",
+                "executable": executable,
+            }
+    try:
+        payload = json.loads(process.stdout or "{}")
+    except json.JSONDecodeError as exc:
+        return {
+            "status": "degraded",
+            "reason": f"invalid_vale_json: {exc}",
+            "return_code": process.returncode,
+            "stderr": process.stderr[-1000:],
+        }
+    alerts: list[dict[str, Any]] = []
+    for findings in payload.values() if isinstance(payload, dict) else []:
+        if not isinstance(findings, list):
+            continue
+        for finding in findings:
+            if not isinstance(finding, dict):
+                continue
+            alerts.append(
+                {
+                    "severity": finding.get("Severity"),
+                    "message": finding.get("Message"),
+                    "line": finding.get("Line"),
+                    "span": finding.get("Span"),
+                    "check": finding.get("Check"),
+                }
+            )
+    return {
+        "status": "completed",
+        "advisory_only": True,
+        "executable": executable,
+        "return_code": process.returncode,
+        "alert_count": len(alerts),
+        "alerts": alerts[:200],
+        "note": "Vale findings require semantic review and never authorize protected-token changes.",
+    }
 
 
 def token_counter(pattern: re.Pattern[str], text: str) -> Counter[str]:
@@ -221,6 +318,10 @@ def main() -> int:
     parser.add_argument("--result", default="/app/output/result.json")
     parser.add_argument("--edit-log")
     parser.add_argument("--glossary")
+    parser.add_argument(
+        "--vale",
+        help="Optional Vale executable or command; VALE is also honored.",
+    )
     parser.add_argument("--out", default="/app/output/polish-audit.json")
     args = parser.parse_args()
 
@@ -236,7 +337,7 @@ def main() -> int:
     revised = (
         revised_path.read_text(encoding="utf-8-sig")
         if revised_path
-        else str(result.get("revised_text") or "")
+        else str(result.get("revised_text") or result.get("polished_text") or "")
     )
     source = Path(args.source).read_text(encoding="utf-8-sig")
     edit_log = load_edit_log(Path(args.edit_log) if args.edit_log else None, result)
@@ -247,6 +348,7 @@ def main() -> int:
     glossary.extend(flatten_terms(result.get("terminology")))
 
     report = audit(source, revised, edit_log, result, glossary)
+    report["external_lints"] = {"vale": run_vale(revised, args.vale)}
     output = Path(args.out)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(

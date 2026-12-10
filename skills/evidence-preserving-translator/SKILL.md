@@ -20,10 +20,10 @@ editable binary artifact is produced, retain a real rendered PDF/PNG preview.
 
 ## One-command bootstrap (recommended)
 
-Run the deterministic bootstrap first. It preserves the live output
-contract, attempts evidence extraction, finalizes truthful artifacts, and
-always returns with a readable `result.json` even if an optional backend
-fails:
+Run the deterministic bootstrap first. It preserves the live output contract,
+attempts evidence extraction, finalizes truthful artifacts, and always leaves a
+readable `result.json` even if an optional backend fails. Do not stop after the
+baseline: refine it from the actual source evidence.
 
 ```bash
 python3 /skills/weekly-skill/scripts/run_case.py \
@@ -32,9 +32,8 @@ python3 /skills/weekly-skill/scripts/run_case.py \
   --work /app/work --out /app/output
 ```
 
-Inspect `/app/output/run-command-log.json`, then refine the semantic
-content from actual evidence. The detailed contract-safe baseline below
-remains valid when the caller needs each step separately.
+Inspect `/app/output/run-command-log.json`, then inspect the source evidence and
+`quality.missing` before treating the result as final.
 
 Translate only from the actual source. Optimize for terminology consistency,
 complete coverage, and paragraph-level auditability rather than fluent rewriting.

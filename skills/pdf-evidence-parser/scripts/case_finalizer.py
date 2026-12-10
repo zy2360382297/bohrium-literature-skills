@@ -571,6 +571,37 @@ def profile_parsing(document: dict[str, Any], blocks: list[dict[str, Any]]) -> t
         for doc in document.get("documents", [])
         for page in doc.get("pages", [])
     ]
+    pages_total = len(page_structure)
+    pages_with_text = sum(1 for page in page_structure if int(page.get("text_characters") or 0) > 0)
+    unreadable_pages = [
+        {"source_id": page.get("source_id"), "page": page.get("page")}
+        for page in page_structure
+        if int(page.get("text_characters") or 0) == 0
+    ]
+    encoding_warnings = [
+        {"source_id": doc.get("source_id"), "page": page.get("page_number"), "warning": page.get("warning")}
+        for doc in document.get("documents", [])
+        for page in doc.get("pages", [])
+        if page.get("warning") and page.get("text_characters", 0) == 0
+    ]
+    reading_order_review_pages = [
+        {"source_id": page.get("source_id"), "page": page.get("page")}
+        for page in page_structure
+        if page.get("layout") in {"two-column", "multi-column"} and int(page.get("block_count") or 0) >= 6
+    ]
+    parse_summary = {
+        "backend": "bundled_pdf_evidence",
+        "pages_total": pages_total,
+        "pages_with_text": pages_with_text,
+        "coverage": round(pages_with_text / pages_total, 6) if pages_total else 0.0,
+        "blocks": len(blocks),
+        "sections": len(sections),
+        "tables": len(tables),
+        "formulas": len(formulas),
+        "unreadable_pages": unreadable_pages,
+        "encoding_warnings": encoding_warnings,
+        "reading_order_review_pages": reading_order_review_pages,
+    }
     fields = {
         "document_metadata": document_metadata(document),
         "sections": sections,
@@ -581,6 +612,7 @@ def profile_parsing(document: dict[str, Any], blocks: list[dict[str, Any]]) -> t
         "footnotes": footnotes,
         "blocks": compact_blocks,
         "page_structure": page_structure,
+        "parse_summary": parse_summary,
         "coverage": {
             "sources": len(document.get("documents", [])),
             "text_blocks": len(blocks),
@@ -588,15 +620,56 @@ def profile_parsing(document: dict[str, Any], blocks: list[dict[str, Any]]) -> t
             "tables": len(tables),
             "figures": len(figures),
             "formulas": len(formulas),
-            "pages": len(page_structure),
+            "pages": pages_total,
+            "pages_with_text": pages_with_text,
+            "page_text_coverage": parse_summary["coverage"],
         },
     }
+
+    outline_lines = ["# Extracted document outline", ""]
+    for section in sections:
+        title = str(section.get("title") or "(untitled section)")
+        outline_lines.append(
+            f"- {title} ? page {section.get('page')} ? block {section.get('block_id')} ? "
+            f"`{section.get('source_id')}`"
+        )
+    if not sections:
+        outline_lines.append("No section headings were recovered; inspect the page evidence.")
+
+    table_lines = ["# Extracted tables", ""]
+    for table_index, table in enumerate(tables, start=1):
+        table_lines.append(
+            f"## Table {table_index}: page {table.get('page')} ? block {table.get('table_id')} ? "
+            f"`{table.get('source_id')}`"
+        )
+        rows = table.get("rows") if isinstance(table.get("rows"), list) else []
+        clean_rows = [
+            [norm(str(cell)).replace("|", "\\|").replace("\n", " ") for cell in row]
+            for row in rows
+            if isinstance(row, list)
+        ]
+        if clean_rows:
+            width = max(len(row) for row in clean_rows)
+            padded = [row + [""] * (width - len(row)) for row in clean_rows]
+            table_lines.append("| " + " | ".join(padded[0]) + " |")
+            table_lines.append("| " + " | ".join("---" for _ in range(width)) + " |")
+            for row in padded[1:]:
+                table_lines.append("| " + " | ".join(row) + " |")
+        else:
+            table_lines.append("Table structure was detected but no cells could be recovered.")
+        table_lines.append("")
+    if not tables:
+        table_lines.append("No ruled or structured tables were detected.")
+
     artifacts = {
         "document-structure.json": {
             key: value
             for key, value in fields.items()
             if key not in {"document_metadata"}
-        }
+        },
+        "parse-summary.json": parse_summary,
+        "document-outline.md": "\n".join(outline_lines) + "\n",
+        "tables.md": "\n".join(table_lines) + "\n",
     }
     return fields, artifacts
 

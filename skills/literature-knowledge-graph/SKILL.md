@@ -20,10 +20,10 @@ editable binary artifact is produced, retain a real rendered PDF/PNG preview.
 
 ## One-command bootstrap (recommended)
 
-Run the deterministic bootstrap first. It preserves the live output
-contract, attempts evidence extraction, finalizes truthful artifacts, and
-always returns with a readable `result.json` even if an optional backend
-fails:
+Run the deterministic bootstrap first. It preserves the live output contract,
+attempts evidence extraction, finalizes truthful artifacts, and always leaves a
+readable `result.json` even if an optional backend fails. Do not stop after the
+baseline: refine it from the actual source evidence.
 
 ```bash
 python3 /skills/weekly-skill/scripts/run_case.py \
@@ -32,9 +32,8 @@ python3 /skills/weekly-skill/scripts/run_case.py \
   --work /app/work --out /app/output
 ```
 
-Inspect `/app/output/run-command-log.json`, then refine the semantic
-content from actual evidence. The detailed contract-safe baseline below
-remains valid when the caller needs each step separately.
+Inspect `/app/output/run-command-log.json`, then inspect the source evidence and
+`quality.missing` before treating the result as final.
 
 Build only nodes and edges supported by the supplied corpus. Keep source
 identity and experimental scope separate across papers.
@@ -90,7 +89,7 @@ contain:
 {
   "node_id": "stable local id",
   "label": "surface or normalized name",
-  "type": "author|material|method|task|metric|finding|dataset|other",
+  "type": "paper|section|author|material|method|task|metric|dataset|entity|finding|value|table_row|other",
   "aliases": [],
   "source_id": "independent paper source id",
   "paragraph_id": "supplied paragraph id",
@@ -116,6 +115,26 @@ Each edge should contain:
   "evidence_type": "author_claim|quoted_claim|observation|inference"
 }
 ```
+
+## Graph coverage and query gates
+
+The deterministic baseline may emit `paper`, `section`, `entity`, `method`,
+`dataset`, `material`, `finding`, `value`, and `table_row` nodes. It binds them
+with evidenced relations such as `contains_section`, `mentions`, `reports`,
+`reports_value`, and `contains_table_row`; model/dataset relations are emitted
+only when a source sentence supports them.
+
+Retain numeric findings as `finding -> reports_value -> value` instead of
+silently discarding results. Represent non-ordinal tables as `table_row` nodes
+and keep the table/page/block locator. Preserve the paper-local scope on every
+such node and edge.
+
+Execute at least the task-relevant subset of these queries against the exported
+JSON graph: paper nodes, relation edges, primary-paper neighbors, method nodes,
+finding nodes, reported values, and table rows. A non-empty result is
+`answered`; a valid query with zero matches is `empty`; an invalid or unknown
+query is `unable` with an error. Do not report an empty query as a successful
+answer.
 
 Do not promote co-occurrence into a relation. Do not transfer a method/model
 label into evidence that two papers used the same physical sample, dataset,

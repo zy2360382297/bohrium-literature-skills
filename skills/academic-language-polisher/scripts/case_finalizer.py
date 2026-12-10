@@ -280,6 +280,10 @@ def glossary_rows(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for match in DEFINITION_RE.finditer(text):
             short = match.group("short").strip()
             rows[short.lower()] = {
+                "term": match.group("long").strip(),
+                "final": short,
+                "first_at": locator(block),
+                "unified": True,
                 "source_term": match.group("long").strip(),
                 "abbreviation": short,
                 "preferred": short,
@@ -290,6 +294,50 @@ def glossary_rows(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "quote": match.group(0),
             }
     return sorted(rows.values(), key=lambda row: row["abbreviation"].lower())
+
+
+def terminology_markdown(rows: list[dict[str, Any]]) -> str:
+    """Render the glossary as an editable, reviewable Markdown table."""
+
+    def cell(value: Any) -> str:
+        if isinstance(value, dict):
+            parts = [f"{key}={value[key]}" for key in ("source_id", "page", "paragraph_id", "block_id", "locator") if value.get(key) not in (None, "")]
+            value = "; ".join(parts)
+        return str(value if value not in (None, "") else "").replace("|", "\\|").replace("\n", " ")
+
+    lines = [
+        "# Terminology",
+        "",
+        "| term | final | abbreviation | first_at | unified | source_id |",
+        "|---|---|---|---|---|---|",
+    ]
+    for row in rows:
+        rendered = {
+            "term": row.get("term")
+            or row.get("source_term")
+            or row.get("source")
+            or row.get("variant"),
+            "final": row.get("final")
+            or row.get("preferred")
+            or row.get("target")
+            or row.get("replacement"),
+            "abbreviation": row.get("abbreviation"),
+            "first_at": row.get("first_at")
+            or row.get("page")
+            or row.get("paragraph_id")
+            or row.get("locator"),
+            "unified": row.get("unified"),
+            "source_id": row.get("source_id"),
+        }
+        lines.append(
+            "| "
+            + " | ".join(
+                cell(rendered.get(name))
+                for name in ("term", "final", "abbreviation", "first_at", "unified", "source_id")
+            )
+            + " |"
+        )
+    return "\n".join(lines) + "\n"
 
 
 def task_questions(text: str) -> list[str]:
@@ -1360,8 +1408,12 @@ def profile_polish(
         if block.get("kind") in {"paragraph", "abstract"}
         and len(norm(str(block.get("text") or ""))) >= 20
     )
-    revised = str(existing.get("revised_text") or "").strip() or source_text
-    edit_log = existing.get("edit_log")
+    revised = str(
+        existing.get("revised_text")
+        or existing.get("polished_text")
+        or ""
+    ).strip() or source_text
+    edit_log = existing.get("edit_log") or existing.get("edits")
     if not isinstance(edit_log, list) or not edit_log:
         first_row = sentence_rows(blocks, limit=1)
         first_locator = locator(first_row[0]) if first_row else {"locator": "source"}
@@ -1380,8 +1432,12 @@ def profile_polish(
         "revised_numbers": dict(Counter(NUMBER_RE.findall(revised))),
         "revised_citations": dict(Counter(CITATION_RE.findall(revised))),
     }
+    terminology = existing.get("terminology")
+    if not isinstance(terminology, list) or not terminology:
+        terminology = glossary_rows(blocks)
     fields = {
         "revised_text": revised,
+        "polished_text": revised,
         "paragraph_revisions": [
             {
                 "source": row.get("text"),
@@ -1392,12 +1448,16 @@ def profile_polish(
             for row in sentence_rows(blocks, limit=100)
         ],
         "edit_log": edit_log,
+        "edits": edit_log,
+        "hedge_changes": existing.get("hedge_changes") or [],
         "protected_content_checks": protected,
-        "terminology": glossary_rows(blocks),
+        "terminology": terminology,
     }
     artifacts = {
         "revised.md": revised,
+        "polished.md": revised,
         "edit_log.jsonl": edit_log,
+        "terminology.md": terminology_markdown(fields["terminology"]),
     }
     return fields, artifacts
 
@@ -2266,6 +2326,9 @@ def default_value(name: str) -> Any:
 
 
 CONTRACT_ALIAS_GROUPS = (
+    {"polishedtext", "revisedtext", "editedtext", "finaltext"},
+    {"edits", "editlog", "revisionrecords", "changerecords"},
+    {"uncertainty", "uncertainties", "openissues"},
     {"translations", "translationrows", "translationresults", "bilingualrows", "segments"},
     {"sections", "sectionstructure", "documentsections", "sectionlist"},
     {"tables", "tablestructure", "documenttables", "tablelist"},
@@ -2413,8 +2476,10 @@ def quality_gate(
         queries = result.get("queries")
         requirements["three_executed_queries"] = isinstance(queries, list) and len(queries) >= 3
     elif profile == "polish":
-        requirements["revised_text"] = bool(result.get("revised_text")) or bool(result.get("paragraph_revisions"))
-        requirements["edit_log"] = bool(result.get("edit_log"))
+        requirements["revised_text"] = bool(
+            result.get("revised_text") or result.get("polished_text")
+        ) or bool(result.get("paragraph_revisions"))
+        requirements["edit_log"] = bool(result.get("edit_log") or result.get("edits"))
         requirements["protected_content_checks"] = isinstance(result.get("protected_content_checks"), (list, dict))
     elif profile == "citation":
         requirements["editable_manuscript"] = bool(result.get("revised_manuscript"))

@@ -20,10 +20,10 @@ editable binary artifact is produced, retain a real rendered PDF/PNG preview.
 
 ## One-command bootstrap (recommended)
 
-Run the deterministic bootstrap first. It preserves the live output
-contract, attempts evidence extraction, finalizes truthful artifacts, and
-always returns with a readable `result.json` even if an optional backend
-fails:
+Run the deterministic bootstrap first. It preserves the live output contract,
+attempts evidence extraction, finalizes truthful artifacts, and always leaves a
+readable `result.json` even if an optional backend fails. Do not stop after the
+baseline: refine it from the actual source evidence.
 
 ```bash
 python3 /skills/weekly-skill/scripts/run_case.py \
@@ -32,9 +32,8 @@ python3 /skills/weekly-skill/scripts/run_case.py \
   --work /app/work --out /app/output
 ```
 
-Inspect `/app/output/run-command-log.json`, then refine the semantic
-content from actual evidence. The detailed contract-safe baseline below
-remains valid when the caller needs each step separately.
+Inspect `/app/output/run-command-log.json`, then inspect the source evidence and
+`quality.missing` before treating the result as final.
 
 Make each assertion independently assessable. Keep evidence minimal and exact.
 
@@ -67,7 +66,8 @@ assertions to the live fields instead of creating a different top-level schema.
    that constrain it, and any limitations that narrow its scope.
 4. Split compound sentences into single claims. Preserve subject, predicate,
    object, comparison direction, qualifiers, and validity conditions.
-5. Bind each assertion to a minimal evidence quote plus source id and locator.
+5. Bind each assertion to a minimal evidence quote plus source id, block id,
+   normalized-text `char_start`/`char_end`, and `block_text_sha256`.
    Mark whether the relation is direct evidence or an inference; omit unsupported
    inference unless the requested output explicitly asks for hypotheses.
    Use this decision order: direct explicit statement -> `evidence_type:
@@ -79,6 +79,12 @@ assertions to the live fields instead of creating a different top-level schema.
 7. Check each assertion for overgeneralization, subject confusion, wrong causal
    direction, missing scope, and evidence that only mentions a concept without
    supporting the relation.
+8. Run `scripts/audit_nanopublications.py --result ... --blocks ...` and require
+   exact quote/offset/hash verification. Keep `semantic_support_checked: false`
+   until a reviewer confirms entailment; substring presence is not entailment.
+9. Retain `content_sha256` and `extracted_text_sha256` for every source. Treat
+   generated TriG/N-Quads as deterministic syntax-valid transport, not as proof
+   of claim entailment, authority, or a canonical nanopublication hash.
 
 ## Atomic assertion rules
 
@@ -141,15 +147,13 @@ Write `/app/output/result.json` with all live-contract fields and a
 }
 ```
 
-Also emit `nanopublications.json` and, when the task requests RDF, a lossless
-JSON-LD representation. Only emit TriG/RDF if an RDF library is available and
-the mapping has been validated.
-
-The standard-library fallback must emit both `nanopublications.json` and a
-lossless `nanopublications.jsonld` copy. Record `jsonld_generated=true`,
-`jsonld_lossless_copy=true`, and `rdf_serialized=false` unless a real RDF
-serializer has validated the graph; never describe a JSON-LD copy as a verified
-TriG or canonical nanopublication hash.
+Emit `nanopublications.json`, a lossless `nanopublications.jsonld` copy, valid
+TriG in `nanopublications.trig`, and N-Quads in `nanopublications.nq`. The
+bundled standard-library serializer expands every prefixed term for N-Quads
+and reifies assertion, provenance, and pubinfo parts in a named graph. Record
+`jsonld_generated=true`, `jsonld_lossless_copy=true`, and
+`rdf_serialized=true`, but never describe these local identifiers as canonical
+nanopublication hashes or treat RDF syntax validity as scientific entailment.
 
 Read [references/evidence-contract.md](references/evidence-contract.md) for
 source locators and honest partial statuses.

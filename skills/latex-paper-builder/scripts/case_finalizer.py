@@ -2083,26 +2083,71 @@ def profile_latex(
     build_script = Path(__file__).with_name("build_latex.py")
     build_record_path = out / "compile-status.json"
     if build_script.exists():
-        subprocess.run(
-            [
-                sys.executable,
-                str(build_script),
-                "--source-dir",
-                str(source_dir),
-                "--main",
-                "main.tex",
-                "--engine",
-                "auto",
-                "--artifact-dir",
-                str(out),
-                "--out-record",
-                str(build_record_path),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=360,
-            check=False,
-        )
+        build_command = [
+            sys.executable,
+            str(build_script),
+            "--source-dir",
+            str(source_dir),
+            "--main",
+            "main.tex",
+            "--engine",
+            "auto",
+            "--artifact-dir",
+            str(out),
+            "--out-record",
+            str(build_record_path),
+        ]
+        try:
+            build_process = subprocess.run(
+                build_command,
+                capture_output=True,
+                text=True,
+                timeout=390,
+                check=False,
+            )
+            build_process_record = {
+                "return_code": build_process.returncode,
+                "stdout_tail": (build_process.stdout or "")[-8000:],
+                "stderr_tail": (build_process.stderr or "")[-8000:],
+                "timed_out": False,
+            }
+        except subprocess.TimeoutExpired as exc:
+            build_process_record = {
+                "return_code": 124,
+                "stdout_tail": (exc.stdout or "")[-8000:] if isinstance(exc.stdout, str) else "",
+                "stderr_tail": "build_latex.py timed out after 390 seconds",
+                "timed_out": True,
+            }
+        except Exception as exc:
+            build_process_record = {
+                "return_code": 1,
+                "stdout_tail": "",
+                "stderr_tail": f"{type(exc).__name__}: {exc}",
+                "timed_out": False,
+            }
+        if not build_record_path.exists():
+            build_record_path.write_text(
+                json.dumps(
+                    {
+                        "status": "failed",
+                        "reason": "build wrapper did not produce a record",
+                        "process": build_process_record,
+                        "commands": [],
+                        "warnings": ["build_wrapper_failed"],
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+        else:
+            existing_build = load_json(build_record_path, {}) or {}
+            existing_build["process"] = build_process_record
+            build_record_path.write_text(
+                json.dumps(existing_build, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
     build = load_json(build_record_path, {}) or {}
     source_files = [
         {
@@ -2138,15 +2183,34 @@ def profile_latex(
         "compiled": bool(build.get("artifact_pdf") or build.get("pdf")),
         "build_ok": build.get("status") == "success",
         "build_commands": build.get("commands", []),
-        "tex_version": (build.get("tools") or {}).get("latexmk_version"),
+        "tex_version": (
+            (build.get("tools") or {}).get("latexmk_version")
+            or (build.get("tools") or {}).get("xelatex_version")
+            or (build.get("tools") or {}).get("tectonic_version")
+        ),
         "package_versions": build.get("tools", {}),
         "warnings": build.get("warnings", []),
         "citation_checks": build.get("diagnostics", {}),
         "source_map": source_map,
-        "preview_files": [
-            build.get("artifact_preview") or build.get("preview")
-        ] if (build.get("artifact_preview") or build.get("preview")) else [],
+        "preview_files": (
+            build.get("artifact_preview_files")
+            or ([build.get("artifact_preview")] if build.get("artifact_preview") else [])
+            or ([build.get("preview")] if build.get("preview") else [])
+        ),
+        "build_log": build.get("build_log"),
+        "build_diagnostics": build.get("diagnostics", {}),
+        "clean_rebuild": build.get("clean_rebuild", {}),
+        "compiler_probes": build.get("compiler_probes", {}),
+        "pdf_checks": build.get("pdf_checks", {}),
+        "pdf_sha256": build.get("pdf_sha256"),
     }
+    pdf_path = Path(str(fields.get("compiled_pdf") or ""))
+    fields["compiled_pdf_sha256"] = sha256(pdf_path) if pdf_path.is_file() else None
+    fields["preview_hashes"] = [
+        {"path": str(path), "sha256": sha256(Path(path))}
+        for path in fields.get("preview_files", [])
+        if Path(path).is_file()
+    ]
     artifacts = {
         "latex-manifest.json": {
             "main_tex": str(main.relative_to(out)),

@@ -1159,6 +1159,84 @@ def profile_graph(
                         "source_id": source_id, "quote": text[:500], **locator(block), "evidence_strength": "direct", "evidence_type": "author_claim",
                     }
 
+    # Preserve auditable result-level findings even when a short or unusual paper
+    # does not expose named methods/datasets. This creates a usable paper-local
+    # graph without promoting co-occurrence into a scientific relation.
+    for row in sentence_rows(blocks, limit=80):
+        sentence = norm(str(row.get("text") or ""))
+        if len(sentence) < 18:
+            continue
+        numeric_values = list(dict.fromkeys(NUMBER_RE.findall(sentence)))[:8]
+        has_result_cue = any(cue in sentence.casefold() for cue in RESULT_CUES)
+        has_relation_cue = bool(RELATION_RE.search(sentence))
+        if not (numeric_values or has_result_cue or has_relation_cue):
+            continue
+        source_id = str(row.get("source_id") or "unknown-source")
+        finding_id = add_node(sentence[:300], "finding", row, source_id)
+        paper_id = paper_nodes.get(source_id)
+        if paper_id:
+            edge_id = "e-" + hashlib.sha1(
+                f"{paper_id}\0reports\0{finding_id}".encode("utf-8")
+            ).hexdigest()[:12]
+            edges[edge_id] = {
+                "edge_id": edge_id,
+                "source": paper_id,
+                "relation": "reports",
+                "target": finding_id,
+                "direction": "source_to_target",
+                "conditions": [],
+                "source_id": source_id,
+                "quote": sentence[:500],
+                **locator(row),
+                "evidence_strength": "direct",
+                "evidence_type": "author_claim",
+            }
+        for value in numeric_values:
+            value_id = add_node(value, "value", row, source_id)
+            edge_id = "e-" + hashlib.sha1(
+                f"{finding_id}\0reports_value\0{value_id}".encode("utf-8")
+            ).hexdigest()[:12]
+            edges[edge_id] = {
+                "edge_id": edge_id,
+                "source": finding_id,
+                "relation": "reports_value",
+                "target": value_id,
+                "direction": "source_to_target",
+                "conditions": [],
+                "source_id": source_id,
+                "quote": sentence[:500],
+                **locator(row),
+                "evidence_strength": "direct",
+                "evidence_type": "author_claim",
+            }
+
+    for table in flat_document(document, "tables"):
+        rows = table.get("rows") if isinstance(table.get("rows"), list) else []
+        for row_index, table_row in enumerate(rows, start=1):
+            if not isinstance(table_row, list) or not any(str(cell).strip() for cell in table_row):
+                continue
+            label = f"table row {row_index}: " + " | ".join(str(cell) for cell in table_row)
+            source_id = str(table.get("source_id") or "unknown-source")
+            row_node = add_node(label, "table_row", table, source_id)
+            paper_id = paper_nodes.get(source_id)
+            if paper_id:
+                edge_id = "e-" + hashlib.sha1(
+                    f"{paper_id}\0contains_table_row\0{row_node}\0{table.get('table_id')}".encode("utf-8")
+                ).hexdigest()[:12]
+                edges[edge_id] = {
+                    "edge_id": edge_id,
+                    "source": paper_id,
+                    "relation": "contains_table_row",
+                    "target": row_node,
+                    "direction": "source_to_target",
+                    "conditions": [],
+                    "source_id": source_id,
+                    "quote": label[:500],
+                    **locator(table),
+                    "evidence_strength": "direct",
+                    "evidence_type": "author_claim",
+                }
+
     label_groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for node in nodes.values():
         if node.get("type") != "paper":
@@ -1213,6 +1291,9 @@ def profile_graph(
         {"query_id": "q-relation-edges", "kind": "find_edges", "where": {"relation": preferred_relation}},
         {"query_id": "q-primary-neighbors", "kind": "neighbors", "node_id": primary_paper["node_id"] if primary_paper else "", "direction": "both"},
         {"query_id": "q-method-nodes", "kind": "find_nodes", "where": {"type": "method"}},
+        {"query_id": "q-finding-nodes", "kind": "find_nodes", "where": {"type": "finding"}},
+        {"query_id": "q-reported-values", "kind": "find_nodes", "where": {"type": "value"}},
+        {"query_id": "q-table-rows", "kind": "find_nodes", "where": {"type": "table_row"}},
     ]
     query_locator = locator(primary_paper or (node_list[0] if node_list else (edge_list[0] if edge_list else {})))
     for query_spec in query_specs:
@@ -1246,10 +1327,10 @@ def profile_graph(
         base = {"query_id": spec.get("query_id"), "kind": kind, "query": spec, **query_evidence_locator}
         if kind == "find_nodes":
             found = [node for node in node_list if query_matches(node, spec.get("where", {}))]
-            return {**base, "status": "success", "nodes": found, "edges": [], "evidence": [query_evidence(row) for row in found]}
+            return {**base, "status": "answered" if found else "empty", "nodes": found, "edges": [], "evidence": [query_evidence(row) for row in found]}
         if kind == "find_edges":
             found = [edge for edge in edge_list if query_matches(edge, spec.get("where", {}))]
-            return {**base, "status": "success", "nodes": [], "edges": found, "evidence": [query_evidence(row) for row in found]}
+            return {**base, "status": "answered" if found else "empty", "nodes": [], "edges": found, "evidence": [query_evidence(row) for row in found]}
         if kind == "neighbors":
             node_key = str(spec.get("node_id") or "")
             known = {str(node.get("node_id")) for node in node_list}
@@ -1269,8 +1350,8 @@ def profile_graph(
                     found.append(edge)
                     neighbor_ids.add(str(edge.get("source")))
             found_nodes = [node for node in node_list if str(node.get("node_id")) in neighbor_ids]
-            return {**base, "status": "success", "nodes": found_nodes, "edges": found, "evidence": [query_evidence(row) for row in found]}
-        return {**base, "status": "no_result", "nodes": [], "edges": [], "evidence": [], "note": "query kind not applicable to baseline graph"}
+            return {**base, "status": "answered" if found_nodes or found else "empty", "nodes": found_nodes, "edges": found, "evidence": [query_evidence(row) for row in found]}
+        return {**base, "status": "unable", "error": "unsupported_query_kind", "nodes": [], "edges": [], "evidence": [], "note": "query kind not applicable to baseline graph"}
 
     query_script = Path(__file__).with_name("query_graph.py")
     if query_script.exists():
@@ -1282,7 +1363,7 @@ def profile_graph(
         write_json(
             queries_output,
             {
-                "status": "success" if all(row.get("status") in {"success", "no_result"} for row in queries) else "partial",
+                "status": "success" if all(row.get("status") in {"answered", "empty"} for row in queries) else "partial",
                 "query_count": len(queries),
                 "results": queries,
                 "execution": "in_process_fallback",

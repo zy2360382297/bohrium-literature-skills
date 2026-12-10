@@ -1924,6 +1924,7 @@ def profile_methods(
             "source_id": "file-" + hashlib.sha1(str(row.get("source") or "").encode()).hexdigest()[:10],
             "locator": row.get("locator"),
             "source_file": safe_path_name(Path(str(row.get("source") or ""))),
+            "source_quote": row.get("source_quote") or row.get("command"),
             "evidence_type": "direct_command",
             "completeness": "executable_command_order",
         }
@@ -1941,7 +1942,20 @@ def profile_methods(
         seen_steps: set[tuple[str, str]] = set()
         for block in blocks:
             text_value = norm(str(block.get("text") or ""))
+            if block.get("kind") == "heading":
+                continue
             if len(text_value) < 18 or not method_cue.search(text_value):
+                continue
+            direct_context = re.search(
+                r"(?:\b(?:we|samples?|participants?|models?|data|images?|features?)\b.*\b(?:were|was|are|is|then|first|next|finally)\b)|^(?:apply|collect|compare|compute|conduct|configure|cool|dissolve|dry|estimate|evaluate|extract|filter|fit|grind|heat|incubate|inject|load|measure|mix|normalize|optimize|perform|pipette|preprocess|record|run|select|split|standardize|train|use|validate|wash|weigh)\b",
+                text_value,
+                flags=re.IGNORECASE,
+            )
+            if not direct_context:
+                continue
+            if re.match(r"^\s*\[\d+\]\s+", text_value):
+                continue
+            if re.search(r"\b10\.\d{4,9}/[-._;()/:A-Za-z0-9]+\b", text_value):
                 continue
             locator_parts = []
             if block.get("page") is not None:
@@ -2046,6 +2060,120 @@ def profile_methods(
 
     baseline_rows = method_evidence_rows(sections.get("baselines_and_metrics", []))
     limitation_rows = method_evidence_rows(sections.get("limitations_and_validation", []))
+    dataset_rows = method_evidence_rows(sections.get("data_and_splits", []))
+    source_corpus_parts = []
+    for block in blocks:
+        source_text = str(
+            block.get("text")
+            or block.get("quote")
+            or block.get("content")
+            or block.get("markdown")
+            or ""
+        )
+        if source_text:
+            source_corpus_parts.append(source_text)
+    for row in facts:
+        if row.get("source_quote"):
+            source_corpus_parts.append(str(row["source_quote"]))
+    for path in discover_text_files(case_path):
+        if "task" in path.name.lower() or path.stat().st_size > 1_000_000:
+            continue
+        if path.suffix.lower() in {".md", ".txt", ".rst", ".json", ".jsonl", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".csv", ".tsv", ".log", ".py", ".r", ".tex", ".bib", ".ris"}:
+            source_corpus_parts.append(read_text(path))
+    source_corpus_normalized = norm("\n".join(source_corpus_parts))
+    number_pattern = re.compile(r"(?<![\w.])[-+]?\d+(?:\.\d+)?(?:\s*%)?")
+
+    def supported_numbers(value: Any, quote: Any = "") -> tuple[list[str], list[str]]:
+        values = number_pattern.findall(str(value if value is not None else ""))
+        quote_normalized = norm(str(quote or ""))
+        supported = []
+        unsupported = []
+        for token in values:
+            normalized_token = norm(token.replace(" ", ""))
+            if normalized_token and normalized_token in quote_normalized.replace(" ", ""):
+                supported.append(token)
+            else:
+                unsupported.append(token)
+        return supported, unsupported
+
+    numeric_checks = []
+    unsupported_numeric_values = []
+    supported_numeric_count = 0
+    checks_by_path: list[tuple[str, Any, Any]] = []
+    for row in parameter_table:
+        checks_by_path.append((f"parameter_table.{row.get('parameter_id')}.value", row.get("value"), row.get("source_quote")))
+    for row in method_steps:
+        checks_by_path.append((f"method_steps.{row.get('step_id')}.step", row.get("step"), row.get("source_quote")))
+    for index, row in enumerate(inventory.get("metrics", []), start=1):
+        checks_by_path.append((f"metrics[{index - 1}]", row.get("value"), row.get("source_quote")))
+    for index, row in enumerate(facts, start=1):
+        checks_by_path.append((f"facts[{index - 1}]", row.get("value"), row.get("source_quote")))
+    for path_name, value, quote in checks_by_path:
+        supported, unsupported = supported_numbers(value, quote)
+        supported_numeric_count += len(supported)
+        row = {
+            "output_path": path_name,
+            "value": value,
+            "supported_values": supported,
+            "unsupported_values": unsupported,
+            "source_quote": quote,
+            "status": "supported" if not unsupported else "unsupported",
+        }
+        numeric_checks.append(row)
+        for value_token in unsupported:
+            unsupported_numeric_values.append(
+                {
+                    "output_path": path_name,
+                    "value": value_token,
+                    "reason": "Numeric token is absent from the corresponding source quote.",
+                    "source_quote": quote,
+                    "suggested_action": "Verify the value against supplied evidence or remove/mark it needs_confirm.",
+                }
+            )
+    chapter_numbers = number_pattern.findall(str(inventory.get("chapter_markdown", "")))
+    chapter_corpus_spaces = source_corpus_normalized.replace(" ", "")
+    unsupported_chapter_numbers = [
+        token for token in chapter_numbers
+        if norm(token.replace(" ", "")) not in chapter_corpus_spaces
+    ]
+    for token in unsupported_chapter_numbers[:100]:
+        unsupported_numeric_values.append(
+            {
+                "output_path": "chapter_markdown",
+                "value": token,
+                "reason": "Numeric token is absent from the supplied source corpus.",
+                "source_quote": None,
+                "suggested_action": "Remove the unsupported number or add an exact source quote and locator.",
+            }
+        )
+    provenance_rows = []
+    for row in parameter_table + method_steps + baseline_rows + limitation_rows:
+        provenance_rows.append(
+            {
+                "row": row,
+                "has_source_id": bool(row.get("source_id")),
+                "has_locator": bool(row.get("locator")),
+                "has_quote": bool(row.get("source_quote") or row.get("text")),
+            }
+        )
+    provenance_coverage = {
+        "rows": len(provenance_rows),
+        "with_source_id": sum(row["has_source_id"] for row in provenance_rows),
+        "with_locator": sum(row["has_locator"] for row in provenance_rows),
+        "with_quote": sum(row["has_quote"] for row in provenance_rows),
+        "complete_rows": sum(
+            row["has_source_id"] and row["has_locator"] and row["has_quote"]
+            for row in provenance_rows
+        ),
+    }
+    numeric_audit = {
+        "status": "passed" if not unsupported_numeric_values else "needs_review",
+        "supported_numeric_tokens": supported_numeric_count,
+        "unsupported_numeric_values": unsupported_numeric_values,
+        "checks": numeric_checks,
+        "chapter_numeric_tokens": len(chapter_numbers),
+        "unsupported_chapter_numeric_tokens": unsupported_chapter_numbers,
+    }
     fields = {
         "parameter_table": parameter_table,
         "method_steps": method_steps,
@@ -2054,6 +2182,7 @@ def profile_methods(
         "section_completeness": section_completeness,
         "environment": environment_parameters,
         "datasets": dataset_parameters,
+        "dataset_split": dataset_rows,
         "baselines": baseline_rows,
         "metrics": inventory.get("metrics", []),
         "facts": facts,
@@ -2062,6 +2191,8 @@ def profile_methods(
         "reproducibility_checklist": checklist,
         "missing_information": inventory.get("missing_information", []),
         "limitations": limitation_rows,
+        "numeric_provenance": numeric_audit,
+        "provenance_coverage": provenance_coverage,
         "config_checks": inventory.get("warnings", []),
         "chapter_markdown": inventory.get("chapter_markdown", ""),
         "deliverable": inventory.get("chapter_markdown", ""),
@@ -2079,12 +2210,16 @@ def profile_methods(
         "method-sections.json": sections,
         "facts.json": facts,
         "conflicts.json": conflicts,
+        "numeric-provenance.json": numeric_audit,
+        "provenance-coverage.json": provenance_coverage,
         "selfcheck.json": {
             "section_completeness": section_completeness,
             "checklist": checklist,
             "conflicts": conflicts,
             "needs_confirm": needs_confirm,
-            "unsupported_numeric_values": [],
+            "unsupported_numeric_values": unsupported_numeric_values,
+            "numeric_audit": numeric_audit,
+            "provenance_coverage": provenance_coverage,
         },
         "config-check.json": {
             "files": inventory.get("files", []),

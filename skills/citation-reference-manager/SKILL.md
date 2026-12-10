@@ -20,10 +20,10 @@ editable binary artifact is produced, retain a real rendered PDF/PNG preview.
 
 ## One-command bootstrap (recommended)
 
-Run the deterministic bootstrap first. It preserves the live output
-contract, attempts evidence extraction, finalizes truthful artifacts, and
-always returns with a readable `result.json` even if an optional backend
-fails:
+Run the deterministic bootstrap first. It preserves the live output contract,
+attempts evidence extraction, finalizes truthful artifacts, and always leaves a
+readable `result.json` even if an optional backend fails. Do not stop after the
+baseline: refine it from the actual source evidence.
 
 ```bash
 python3 /skills/weekly-skill/scripts/run_case.py \
@@ -32,9 +32,8 @@ python3 /skills/weekly-skill/scripts/run_case.py \
   --work /app/work --out /app/output
 ```
 
-Inspect `/app/output/run-command-log.json`, then refine the semantic
-content from actual evidence. The detailed contract-safe baseline below
-remains valid when the caller needs each step separately.
+Inspect `/app/output/run-command-log.json`, then inspect the source evidence and
+`quality.missing` before treating the result as final.
 
 Make every in-text citation point to a real, correctly described reference and
 the sentence it supports.
@@ -90,6 +89,14 @@ Keep four states distinct:
 4. **Audit the final editable artifact** and bibliography together. Re-run the
    audit after any subsequent edit.
 
+Run the audit in both directions. Emit `uncited-references.json` for every
+bibliography key with no final-manuscript marker and `dangling-citations.json`
+for every marker with no local record. For each entry include key, claim or
+bibliography quote, source/page/block or line locator, and the required
+author decision. Also emit `decision-ledger.json`; every merge/alias and
+renumber decision must have an `anchor_id`, a human-readable locator, and a
+quote or an explicit `not_reported` basis.
+
 Never use title similarity alone as proof that two records are the same work.
 Never use DOI syntax validity as proof that metadata or claim support is
 correct.
@@ -122,6 +129,8 @@ Write `/app/output/result.json` with all live-contract fields and:
 - `duplicates`
 - `metadata_checks`
 - `claim_support_checks`
+- `bidirectional_audit`
+- `decision_ledger`
 - `unresolved`
 - `sources`
 - `uncertainty`

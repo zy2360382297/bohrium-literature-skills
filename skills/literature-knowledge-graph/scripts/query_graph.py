@@ -57,7 +57,7 @@ def run_query(
         found = [node for node in nodes if matches(node, query.get("where", {}))]
         return {
             **base,
-            "status": "success",
+            "status": "answered" if found else "empty",
             "nodes": found,
             "edges": [],
             "evidence": [evidence_of(node) for node in found],
@@ -66,7 +66,7 @@ def run_query(
         found = [edge for edge in edges if matches(edge, query.get("where", {}))]
         return {
             **base,
-            "status": "success",
+            "status": "answered" if found else "empty",
             "nodes": [],
             "edges": found,
             "evidence": [evidence_of(edge) for edge in found],
@@ -103,7 +103,7 @@ def run_query(
         ]
         return {
             **base,
-            "status": "success",
+            "status": "answered" if found_nodes or found else "empty",
             "nodes": found_nodes,
             "edges": found,
             "evidence": [evidence_of(edge) for edge in found],
@@ -130,7 +130,7 @@ def run_query(
                     queue.append((neighbor, path + [edge]))
         return {
             **base,
-            "status": "success" if path_edges else "no_result",
+            "status": "answered" if path_edges else "empty",
             "nodes": [],
             "edges": path_edges,
             "evidence": [evidence_of(edge) for edge in path_edges],
@@ -160,7 +160,7 @@ def main() -> int:
         for query in queries
     ]
     output = {
-        "status": "success" if all(result["status"] in {"success", "no_result"} for result in results) else "partial",
+        "status": "success" if all(result["status"] in {"answered", "empty"} for result in results) else "partial",
         "query_count": len(results),
         "results": results,
     }

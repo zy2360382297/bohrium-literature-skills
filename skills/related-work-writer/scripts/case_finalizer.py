@@ -1636,6 +1636,47 @@ def profile_citation(case_path: Path) -> tuple[dict, dict]:
     }
     return fields, artifacts
 
+REFERENCE_MARKERS = ("reference", "bibliograph", "citation", "参考文献", "参考文献")
+
+
+def is_reference_or_layout_row(row: dict[str, Any]) -> bool:
+    text = norm(str(row.get("text") or ""))
+    source = str(row.get("source_id") or "").lower()
+    section = str(row.get("section_title") or "").lower()
+    if any(marker in source or marker in section for marker in REFERENCE_MARKERS):
+        return True
+    if re.match(r"^\s*\[\d+\]\s+", text):
+        return True
+    if re.match(r"^(?:table|figure|equation)\s+\d+", text, re.IGNORECASE):
+        return True
+    if re.search(r"\b(?:doi|https?://|www\.)\b", text, re.IGNORECASE):
+        return True
+    if len(text.split()) < 5 and not re.search(r"\d", text):
+        return True
+    return False
+
+
+def first_matching_text(rows: list[dict[str, Any]], cues: tuple[str, ...], fallback: str = "not_reported") -> str:
+    for row in rows:
+        lowered = str(row.get("text") or "").lower()
+        if any(cue in lowered for cue in cues):
+            return str(row.get("text") or "")
+    return fallback
+
+
+def row_evidence_label(row: dict[str, Any]) -> str:
+    parts = []
+    if row.get("source_id"):
+        parts.append(f"source {row.get('source_id')}")
+    if row.get("page") is not None:
+        parts.append(f"page {row.get('page')}")
+    if row.get("paragraph_id"):
+        parts.append(f"paragraph {row.get('paragraph_id')}")
+    if row.get("block_id"):
+        parts.append(f"block {row.get('block_id')}")
+    return "; ".join(parts) or str(row.get("locator") or "supplied source")
+
+
 def profile_related(
     document: dict[str, Any],
     blocks: list[dict[str, Any]],
@@ -1654,6 +1695,7 @@ def profile_related(
     if not relevant_blocks:
         relevant_blocks = blocks
     rows = sentence_rows(relevant_blocks, limit=300)
+    rows = [row for row in rows if not is_reference_or_layout_row(row)]
     matrix = []
     source_groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
@@ -1697,49 +1739,92 @@ def profile_related(
                 "page": first.get("page"),
                 "paragraph_id": first.get("paragraph_id"),
                 "block_id": first.get("block_id"),
-                "problem": group,
-                "method": next(
-                    (row["text"] for row in group_rows if "method" in row["text"].lower()),
-                    "not_reported",
+                "problem": first_matching_text(
+                    group_rows,
+                    ("problem", "challenge", "question", "aim", "objective", "goal"),
+                    first["text"],
                 ),
-                "data": next(
-                    (row["text"] for row in group_rows if "data" in row["text"].lower()),
-                    "not_reported",
+                "question_or_aim": first_matching_text(
+                    group_rows,
+                    ("question", "aim", "objective", "goal", "purpose"),
                 ),
-                "evaluation": next(
-                    (row["text"] for row in group_rows if any(
-                        cue in row["text"].lower()
-                        for cue in ("evaluat", "benchmark", "metric", "accuracy")
-                    )),
-                    "not_reported",
+                "method": first_matching_text(group_rows, ("method", "approach", "procedure", "model", "algorithm")),
+                "data": first_matching_text(group_rows, ("dataset", "data", "corpus", "benchmark", "sample")),
+                "evaluation": first_matching_text(
+                    group_rows,
+                    ("evaluat", "benchmark", "metric", "accuracy", "f1", "auc", "rmse"),
                 ),
-                "limitation": next(
-                    (row["text"] for row in group_rows if any(
-                        cue in row["text"].lower() for cue in GAP_CUES
-                    )),
-                    "not_reported",
-                ),
+                "limitation": first_matching_text(group_rows, GAP_CUES),
+                "evidence_quotes": [row["text"][:500] for row in group_rows[:4]],
+                "evidence_locator": row_evidence_label(first),
                 "quote": first["text"][:500],
             }
         )
     gap_rows = [row for row in rows if any(cue in row["text"].lower() for cue in GAP_CUES)]
     if gap_rows:
-        research_gap = [
-            {
-                "gap": row["text"],
-                "derived_from": [f"work-{min(index + 1, len(matrix)):03d}"],
-                "basis": row["text"],
-                **locator(row),
-            }
-            for index, row in enumerate(gap_rows[:5])
-        ]
+        research_gap = []
+        for index, row in enumerate(gap_rows[:5], start=1):
+            matching_works = [
+                work
+                for work in matrix
+                if str(work.get("quote") or "") == row["text"]
+                or row["text"] in str(work.get("limitation") or "")
+            ]
+            if not matching_works and matrix:
+                matching_works = [matrix[min(index - 1, len(matrix) - 1)]]
+            evidence_chain = [
+                {
+                    "anchor_id": f"gap-{index:03d}:source",
+                    "source_id": row.get("source_id"),
+                    "page": row.get("page"),
+                    "paragraph_id": row.get("paragraph_id"),
+                    "block_id": row.get("block_id"),
+                    "locator": row_evidence_label(row),
+                    "quote": row["text"],
+                    "role": "explicit_gap_statement",
+                }
+            ]
+            for work in matching_works[:4]:
+                evidence_chain.append(
+                    {
+                        "anchor_id": f"gap-{index:03d}:{work.get('work_id')}",
+                        "work_id": work.get("work_id"),
+                        "source_id": work.get("source_id"),
+                        "page": work.get("page"),
+                        "paragraph_id": work.get("paragraph_id"),
+                        "block_id": work.get("block_id"),
+                        "locator": work.get("evidence_locator"),
+                        "quote": work.get("quote"),
+                        "role": "compared_work_scope",
+                    }
+                )
+            research_gap.append(
+                {
+                    "gap_id": f"gap-{index:03d}",
+                    "gap": row["text"],
+                    "derived_from": [str(work.get("work_id")) for work in matching_works],
+                    "basis": row["text"],
+                    "evidence_chain": evidence_chain,
+                    "evidence_count": len(evidence_chain),
+                    "support_status": (
+                        "multi_evidence"
+                        if len(evidence_chain) >= 2
+                        else "single_evidence_needs_confirmation"
+                    ),
+                    **locator(row),
+                }
+            )
     else:
         first = rows[0] if rows else {}
         research_gap = [
             {
+                "gap_id": "gap-not-reported",
                 "gap": "The supplied material does not report an explicit research gap.",
                 "derived_from": [],
                 "basis": "not_reported",
+                "evidence_chain": [],
+                "evidence_count": 0,
+                "support_status": "not_reported",
                 **locator(first),
             }
         ]
@@ -1752,15 +1837,47 @@ def profile_related(
         if any(cue in row["text"].lower() for cue in RESULT_CUES)
         or NUMBER_RE.search(row["text"])
     ]
-    contributions = [
-        {
-            "contribution_id": f"contribution-{index:03d}",
-            "claim": row["text"],
-            "section": row.get("section_title"),
-            **locator(row),
+    contributions = []
+    for index, row in enumerate((contribution_rows or result_rows)[:8], start=1):
+        text_value = row["text"]
+        anchors = {
+            "method_anchor": (
+                row.get("section_title")
+                if re.search(r"method|approach|procedure|model", text_value + " " + str(row.get("section_title") or ""), re.I)
+                else None
+            ),
+            "figure": (match.group(0) if (match := re.search(r"\b(?:Fig(?:ure)?\.?)\s*\d+[A-Za-z]?\b", text_value, re.I)) else None),
+            "table": (match.group(0) if (match := re.search(r"\bTable\s*\d+[A-Za-z]?\b", text_value, re.I)) else None),
+            "result": (
+                row.get("section_title")
+                if re.search(r"result|finding|evaluation|experiment", text_value + " " + str(row.get("section_title") or ""), re.I)
+                else None
+            ),
         }
-        for index, row in enumerate((contribution_rows or result_rows)[:8], start=1)
-    ]
+        addressed_anchors = {key: value for key, value in anchors.items() if value}
+        contributions.append(
+            {
+                "contribution_id": f"contribution-{index:03d}",
+                "claim": text_value,
+                "section": row.get("section_title"),
+                **addressed_anchors,
+                "manuscript_anchor_status": (
+                    "mapped" if addressed_anchors else "section_or_result_anchor_not_reported"
+                ),
+                "evidence_chain": [
+                    {
+                        "anchor_id": f"contribution-{index:03d}:source",
+                        "source_id": row.get("source_id"),
+                        "page": row.get("page"),
+                        "paragraph_id": row.get("paragraph_id"),
+                        "block_id": row.get("block_id"),
+                        "locator": row_evidence_label(row),
+                        "quote": text_value,
+                    }
+                ],
+                **locator(row),
+            }
+        )
     if not contributions and rows:
         first = rows[0]
         contributions = [
@@ -1780,9 +1897,48 @@ def profile_related(
             "block_id": contribution.get("block_id"),
             "support": "supports",
             "quote": contribution["claim"][:500],
+            "anchor_id": f"{contribution['contribution_id']}:source",
+            "locator": contribution.get("locator") or row_evidence_label(contribution),
         }
         for contribution in contributions
     ]
+    pairwise_comparisons = []
+    for left_index, left in enumerate(matrix):
+        for right in matrix[left_index + 1 :]:
+            dimensions = {}
+            for dimension in ("problem", "method", "data", "evaluation", "limitation"):
+                left_value = left.get(dimension)
+                right_value = right.get(dimension)
+                left_reported = left_value not in (None, "", "not_reported")
+                right_reported = right_value not in (None, "", "not_reported")
+                dimensions[dimension] = {
+                    "left": left_value,
+                    "right": right_value,
+                    "status": (
+                        "both_reported"
+                        if left_reported and right_reported
+                        else "left_only"
+                        if left_reported
+                        else "right_only"
+                        if right_reported
+                        else "not_reported"
+                    ),
+                }
+            pairwise_comparisons.append(
+                {
+                    "left_work_id": left.get("work_id"),
+                    "right_work_id": right.get("work_id"),
+                    "dimensions": dimensions,
+                    "missing_dimensions": [
+                        name for name, value in dimensions.items()
+                        if value["status"] != "both_reported"
+                    ],
+                    "evidence_locators": [
+                        left.get("evidence_locator"),
+                        right.get("evidence_locator"),
+                    ],
+                }
+            )
     background_rows = [
         row
         for row in rows
@@ -1798,27 +1954,58 @@ def profile_related(
     ][: min(16, len(rows))]
     related_prose = []
     for row in matrix:
+        group_label = row["group"]
+        if group_label == "general empirical evidence":
+            group_label = "Supplied source evidence"
+        parts = [f"{group_label}."]
+        parts.append(f"The supplied evidence states: {str(row['problem']).rstrip('.')}.")
+        for label, value in (("method", row["method"]), ("data", row["data"]), ("evaluation", row["evaluation"]), ("limitation", row["limitation"])):
+            if value == "not_reported":
+                parts.append(f"The supplied material does not report {label}; this absence is not evidence of inferiority.")
+            else:
+                parts.append(f"For {label}, the supplied evidence states: {str(value).rstrip('.')}.")
+        parts.append(f"Evidence locator: {row['evidence_locator']}.")
+        related_prose.append(" ".join(parts))
+    if len(matrix) >= 2:
         related_prose.append(
-            f"{row['group']}: {row['method']} "
-            f"Limitation: {row['limitation']}."
+            "The supplied evidence separates the works by the reported methods, data, evaluation, and limitations shown above; dimensions marked absent are not treated as evidence that one work is superior."
         )
-    background = " ".join(row["text"] for row in background_rows)
-    related = " ".join(related_prose or [row["text"] for row in related_rows])
+    background = " ".join(row["text"] for row in background_rows) or "No explicit background statement was found in the supplied evidence."
+    related = " ".join(related_prose or [row["text"] for row in related_rows]) or "No separate prior-work statement was found in the supplied evidence."
+    citation_map = []
+    for row in rows:
+        for match in CITATION_RE.findall(row["text"]):
+            citation_map.append({
+                "marker": match,
+                "source_id": row.get("source_id") or "supplied-source",
+                "page": row.get("page"),
+                "paragraph_id": row.get("paragraph_id"),
+                "block_id": row.get("block_id"),
+                "locator": row_evidence_label(row),
+                "claim": row["text"],
+                "support": "unresolved_local_citation",
+            })
+    for row in matrix:
+        citation_map.append({
+            "marker": f"source:{row.get('source_id') or 'supplied-source'}",
+            "source_id": row.get("source_id") or "supplied-source",
+            "page": row.get("page"),
+            "paragraph_id": row.get("paragraph_id"),
+            "block_id": row.get("block_id"),
+            "locator": row.get("evidence_locator"),
+            "claim": row.get("quote"),
+            "support": "supplied_source_evidence",
+            "relationship": "source_evidence_not_bibliographic_citation",
+        })
     fields = {
         "background": background,
         "related_work": related,
         "comparison_matrix": matrix,
         "research_gap": research_gap,
+        "pairwise_comparisons": pairwise_comparisons,
         "contributions": contributions,
         "claim_evidence_map": claim_evidence_map,
-        "citation_map": [
-            {
-                "marker": match,
-                "source_id": "source-citation",
-                "support": "unresolved_local_citation",
-            }
-            for match in CITATION_RE.findall(background + " " + related)
-        ],
+        "citation_map": citation_map,
         "sources": base_sources(document),
         "paragraph_roles": [
             {
@@ -1839,6 +2026,7 @@ def profile_related(
     artifacts = {
         "intro.md": f"# Introduction\n\n{background}\n\n## Related Work\n\n{related}",
         "related_work_matrix.json": matrix,
+        "pairwise-comparison.json": pairwise_comparisons,
         "gap-contribution.json": {
             "research_gap": research_gap,
             "contributions": contributions,

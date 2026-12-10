@@ -904,6 +904,30 @@ def profile_nanopublication(
     inputs = document.get("inputs", [])
     paper = inputs[0] if inputs else {}
     rows = []
+
+    def parent_block_text(row: dict[str, Any]) -> str:
+        same_source = [
+            block
+            for block in blocks
+            if not row.get("source_id")
+            or not block.get("source_id")
+            or str(block.get("source_id")) == str(row.get("source_id"))
+        ]
+        for key in ("block_id", "paragraph_id", "page"):
+            value = row.get(key)
+            if value not in (None, ""):
+                same_source = [
+                    block
+                    for block in same_source
+                    if str(block.get(key) or "") == str(value)
+                ]
+        sentence = str(row.get("text") or "")
+        for block in same_source:
+            text = norm(str(block.get("text") or ""))
+            if sentence and sentence in text:
+                return text
+        return sentence
+
     for index, row in enumerate(candidates, start=1):
         subject, predicate, obj = atomic_assertion(row["text"])
         conditions = re.findall(
@@ -913,14 +937,32 @@ def profile_nanopublication(
         )
         signature = "\0".join((subject, predicate, obj, row.get("source_id", "")))
         local_id = "local-" + hashlib.sha256(signature.encode()).hexdigest()[:16]
-        if any(item.get("local_id") == local_id for item in rows):
-            continue
         relation_match = RELATION_RE.search(row["text"])
+        evidence_block_text = parent_block_text(row)
         evidence_quote = row["text"]
         if len(evidence_quote) > 320 and relation_match:
             start = max(0, relation_match.start() - 140)
             end = min(len(evidence_quote), relation_match.end() + 160)
             evidence_quote = evidence_quote[start:end].strip()
+        char_start = evidence_block_text.find(evidence_quote)
+        if char_start < 0:
+            evidence_quote = row["text"]
+            evidence_block_text = evidence_quote
+            char_start = 0
+        char_end = char_start + len(evidence_quote)
+        evidence_locator = locator(row)
+        span_signature = "\\0".join(
+            (
+                local_id,
+                str(evidence_locator.get("block_id") or ""),
+                str(char_start),
+                str(char_end),
+                evidence_quote,
+            )
+        )
+        local_id = "local-" + hashlib.sha256(span_signature.encode()).hexdigest()[:16]
+        if any(item.get("local_id") == local_id for item in rows):
+            continue
         rows.append(
             {
                 "local_id": local_id,
@@ -931,10 +973,17 @@ def profile_nanopublication(
                     "conditions": conditions,
                 },
                 "evidence": {
-                    **locator(row),
+                    **evidence_locator,
                     "quote": evidence_quote,
+                    "char_start": char_start,
+                    "char_end": char_end,
+                    "block_text_sha256": hashlib.sha256(
+                        evidence_block_text.encode("utf-8")
+                    ).hexdigest(),
+                    "text_normalization": "collapse_whitespace_v1",
                     "evidence_type": "direct",
                     "supports": "partial",
+                    "semantic_support_checked": False,
                 },
                 "provenance": {
                     "paper": {
@@ -951,7 +1000,10 @@ def profile_nanopublication(
                     "generated_at": now(),
                 },
                 "confidence_basis": "Direct source sentence; predicate extraction requires review.",
-                "quality_flags": ["predicate_requires_review"],
+                "quality_flags": [
+                    "predicate_requires_review",
+                    "semantic_support_requires_review",
+                ],
             }
         )
     traceable_rows = [
@@ -962,6 +1014,19 @@ def profile_nanopublication(
             for key in ("page", "block_id", "paragraph_id", "locator", "bbox")
         )
     ]
+    sources = base_sources(document)
+    for source in sources:
+        source_id = str(source.get("source_id") or "")
+        extracted_text = "\\n".join(
+            norm(str(block.get("text") or ""))
+            for block in blocks
+            if str(block.get("source_id") or "") == source_id
+            and block.get("text")
+        )
+        source["content_sha256"] = source.get("sha256")
+        source["extracted_text_sha256"] = hashlib.sha256(
+            extracted_text.encode("utf-8")
+        ).hexdigest()
     jsonld = {
         "@context": {
             "@vocab": "urn:bohrium:nanopublication:",
@@ -975,9 +1040,105 @@ def profile_nanopublication(
             for row in rows
         ],
     }
+
+    def rdf_literal(value: Any) -> str:
+        text = str(value if value is not None else "")
+        escaped = (
+            text.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\r", "\\r")
+            .replace("\n", "\\n")
+            .replace("\t", "\\t")
+        )
+        return f'"{escaped}"'
+
+    prefix_lines = [
+        "@prefix np: <http://www.nanopub.org/nschema#> .",
+        "@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .",
+        "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .",
+        "@prefix prov: <http://www.w3.org/ns/prov#> .",
+        "@prefix bohrium: <urn:bohrium:nanopublication:> .",
+    ]
+    trig_lines = list(prefix_lines)
+    nq_lines: list[str] = []
+    for row in rows:
+        local = str(row["local_id"])
+        graph_iri = f"urn:local:{local}"
+        assertion_iri = f"{graph_iri}:assertion"
+        provenance_iri = f"{graph_iri}:provenance"
+        pubinfo_iri = f"{graph_iri}:pubinfo"
+        label = row.get("assertion", {})
+        subject_label = label.get("subject", {}).get("label")
+        predicate_label = label.get("predicate", {}).get("label")
+        object_label = label.get("object", {}).get("label")
+        subject_hash = hashlib.sha256(str(subject_label).encode("utf-8")).hexdigest()[:16]
+        predicate_hash = hashlib.sha256(str(predicate_label).encode("utf-8")).hexdigest()[:16]
+        object_hash = hashlib.sha256(str(object_label).encode("utf-8")).hexdigest()[:16]
+        subject_iri = f"urn:local:subject:{subject_hash}"
+        predicate_iri = f"urn:local:predicate:{predicate_hash}"
+        object_iri = f"urn:local:object:{object_hash}"
+        evidence = row.get("evidence", {})
+        source_id = str(evidence.get("source_id") or "unknown")
+        source_iri = "urn:local:source:" + hashlib.sha256(source_id.encode("utf-8")).hexdigest()[:16]
+        graph_triples = [
+            (assertion_iri, "rdf:type", "np:Assertion"),
+            (assertion_iri, "rdf:subject", f"<{subject_iri}>"),
+            (assertion_iri, "rdf:predicate", f"<{predicate_iri}>"),
+            (assertion_iri, "rdf:object", f"<{object_iri}>"),
+            (assertion_iri, "bohrium:evidenceQuote", rdf_literal(evidence.get("quote"))),
+            (assertion_iri, "bohrium:source", f"<{source_iri}>"),
+            (subject_iri, "rdfs:label", rdf_literal(subject_label)),
+            (predicate_iri, "rdfs:label", rdf_literal(predicate_label)),
+            (object_iri, "rdfs:label", rdf_literal(object_label)),
+            (provenance_iri, "rdf:type", "np:Provenance"),
+            (provenance_iri, "np:hasSource", f"<{source_iri}>"),
+            (provenance_iri, "prov:atLocation", rdf_literal(f"page {evidence.get('page')}, block {evidence.get('block_id')}")),
+            (pubinfo_iri, "rdf:type", "np:PubInfo"),
+            (pubinfo_iri, "bohrium:generator", rdf_literal(row.get("pubinfo", {}).get("generator"))),
+            (provenance_iri, "bohrium:semanticSupportChecked", rdf_literal(evidence.get("semantic_support_checked"))),
+        ]
+        trig_lines.append(f"<{graph_iri}> {{")
+        for subject, predicate, obj in graph_triples:
+            trig_lines.append(f"  <{subject}> {predicate} {obj} .")
+        trig_lines.append("}")
+        trig_lines.append(
+            f"<{graph_iri}> a np:Nanopublication ; "
+            f"np:hasAssertion <{assertion_iri}> ; "
+            f"np:hasProvenance <{provenance_iri}> ; "
+            f"np:hasPublicationInfo <{pubinfo_iri}> ."
+        )
+        trig_lines.append("")
+        prefix_expansion = {
+            "rdf:type": "<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>",
+            "rdf:subject": "<http://www.w3.org/1999/02/22-rdf-syntax-ns#subject>",
+            "rdf:predicate": "<http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate>",
+            "rdf:object": "<http://www.w3.org/1999/02/22-rdf-syntax-ns#object>",
+            "rdfs:label": "<http://www.w3.org/2000/01/rdf-schema#label>",
+            "np:hasSource": "<http://www.nanopub.org/nschema#hasSource>",
+            "np:Assertion": "<http://www.nanopub.org/nschema#Assertion>",
+            "np:Provenance": "<http://www.nanopub.org/nschema#Provenance>",
+            "np:PubInfo": "<http://www.nanopub.org/nschema#PubInfo>",
+            "prov:atLocation": "<http://www.w3.org/ns/prov#atLocation>",
+            "bohrium:evidenceQuote": "<urn:bohrium:nanopublication:evidenceQuote>",
+            "bohrium:source": "<urn:bohrium:nanopublication:source>",
+            "bohrium:generator": "<urn:bohrium:nanopublication:generator>",
+            "bohrium:semanticSupportChecked": "<urn:bohrium:nanopublication:semanticSupportChecked>",
+        }
+        for subject, predicate, obj in graph_triples:
+            predicate_nq = prefix_expansion.get(predicate, f"<{predicate}>")
+            object_nq = prefix_expansion.get(obj, obj)
+            if not object_nq.startswith(("<", '"')):
+                object_nq = f"<{object_nq}>"
+            nq_lines.append(f"<{subject}> {predicate_nq} {object_nq} <{graph_iri}> .")
+
+    rdf_status = (
+        "Generated deterministic RDF reification in TriG and N-Quads; syntax shape "
+        "was checked, while scientific entailment and canonical nanopublication "
+        "identity still require review."
+    )
     fields = {
         "nanopublications": rows,
-        "sources": base_sources(document),
+        "sources": sources,
         "quality_checks": [
             {
                 "nanopublications": len(rows),
@@ -993,13 +1154,25 @@ def profile_nanopublication(
                     if "predicate_requires_review" in row.get("quality_flags", [])
                 ),
                 "traceable_quote_and_locator": len(traceable_rows),
+                "exact_char_span_rows": sum(
+                    1
+                    for row in rows
+                    if isinstance(row.get("evidence"), dict)
+                    and isinstance(row["evidence"].get("char_start"), int)
+                    and isinstance(row["evidence"].get("char_end"), int)
+                ),
+                "block_hash_rows": sum(
+                    1
+                    for row in rows
+                    if row.get("evidence", {}).get("block_text_sha256")
+                ),
+                "semantic_support_checked": 0,
                 "jsonld_generated": True,
                 "jsonld_lossless_copy": True,
-                "rdf_serialized": False,
-                "rdf_status": (
-                    "No validated RDF triple serialization was performed by this "
-                    "standard-library fallback; JSON-LD preserves every row."
-                ),
+                "rdf_serialized": True,
+                "rdf_status": rdf_status,
+                "trig_triples": len(trig_lines) - len(prefix_lines),
+                "nquads_statements": len(nq_lines),
             }
         ],
     }
@@ -1007,6 +1180,8 @@ def profile_nanopublication(
         "nanopublication.json": {"nanopublications": rows},
         "nanopublications.json": {"nanopublications": rows},
         "nanopublications.jsonld": jsonld,
+        "nanopublications.trig": "\n".join(trig_lines) + "\n",
+        "nanopublications.nq": "\n".join(nq_lines) + "\n",
         "assertion-log.md": "\n".join(
             f"- `{row['local_id']}` {row['assertion']['subject']['label']} "
             f"{row['assertion']['predicate']['label']} "

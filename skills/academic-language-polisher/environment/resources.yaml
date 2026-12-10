@@ -28,6 +28,9 @@ system_tools:
   - name: tesseract
     required: false
     fallback: no OCR; preserve page-level uncertainty
+  - name: vale
+    required: false
+    fallback: skip the advisory style lint; retain the internal protected-content audit and record vale_not_found
   - name: latexmk
     required: false
     fallback: use pdflatex/bibtex or retain source and build logs

@@ -100,7 +100,7 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
             continue
         if isinstance(value, dict):
             rows.append(value)
-    return rows
+    return rows  # process psi probe
 
 
 def find_contract(value: Any) -> Any:
@@ -1402,6 +1402,49 @@ def profile_polish(
     return fields, artifacts
 
 
+def source_evidence_citation_map(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for block in blocks[:80]:
+        quote = norm(str(block.get("text") or block.get("quote") or block.get("content") or block.get("markdown") or ""))
+        if len(quote) < 18 or re.match(r"^\s*\[\d+\]\s+", quote):
+            continue
+        parts = []
+        if block.get("page") is not None:
+            parts.append(f"page {block.get('page')}")
+        if block.get("paragraph_id"):
+            parts.append(f"paragraph {block.get('paragraph_id')}")
+        if block.get("block_id"):
+            parts.append(f"block {block.get('block_id')}")
+        locator_value = "; ".join(parts) or str(block.get("locator") or "supplied source evidence")
+        source_id = str(block.get("source_id") or "supplied-source")
+        key = (source_id, locator_value)
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append({
+            "citation_id": f"cite-{len(rows) + 1:04d}",
+            "marker": f"source:{source_id}",
+            "keys": [],
+            "resolved_numeric_keys": [],
+            "claim": quote,
+            "source_id": source_id,
+            "page": block.get("page"),
+            "paragraph_id": block.get("paragraph_id"),
+            "block_id": block.get("block_id"),
+            "locator": locator_value,
+            "line": None,
+            "quote": quote[:500],
+            "metadata_status": "source_evidence_not_bibliographic_metadata",
+            "support": "supplied_source_quote",
+            "evidence_scope": "direct_source_quote",
+            "support_reason": "No citation marker was supplied; this maps a claim to direct source evidence without asserting external metadata verification.",
+            "missing_keys": [],
+            "relationship": "source_evidence_map_not_bibliographic_citation",
+        })
+    return rows
+
+
 def profile_citation(
     case_path: Path,
     document: dict[str, Any],
@@ -1432,6 +1475,31 @@ def profile_citation(
             str(block.get("text") or "").strip()
             for block in blocks
             if str(block.get("text") or "").strip()
+        )
+
+    if not combined_text.strip():
+        for field_name in ("deliverable", "manuscript", "revised_text", "text"):
+            candidate = document.get(field_name)
+            if isinstance(candidate, str) and candidate.strip():
+                combined_text = candidate.strip()
+                break
+    if not combined_text.strip():
+        combined_text = "\n\n".join(
+            str(
+                block.get("text")
+                or block.get("quote")
+                or block.get("content")
+                or block.get("markdown")
+                or ""
+            ).strip()
+            for block in blocks
+            if str(
+                block.get("text")
+                or block.get("quote")
+                or block.get("content")
+                or block.get("markdown")
+                or ""
+            ).strip()
         )
 
     extracted_references: list[dict[str, Any]] = []
@@ -1683,6 +1751,9 @@ def profile_citation(
             }
         )
 
+    if not citation_map:
+        citation_map.extend(source_evidence_citation_map(blocks))
+
     extracted_by_key = {
         str(item.get("key")): item for item in extracted_references
     }
@@ -1761,6 +1832,129 @@ def profile_citation(
         }
         for row in references
     ]
+    reference_by_key = {
+        str(row.get("key")): row for row in references if row.get("key")
+    }
+    cited_keys = {
+        str(key)
+        for row in citation_map
+        for key in row.get("keys", [])
+        if str(key) in reference_by_key
+    }
+    uncited_reference_details = []
+    for key, reference in reference_by_key.items():
+        if key in cited_keys:
+            continue
+        uncited_reference_details.append(
+            {
+                "key": key,
+                "fields": reference.get("fields", {}),
+                "source_id": reference.get("source_id"),
+                "page": reference.get("page"),
+                "paragraph_id": reference.get("paragraph_id"),
+                "block_id": reference.get("block_id"),
+                "locator": reference.get("locator"),
+                "quote": reference.get("quote"),
+                "anchor_id": f"bibliography:{key}",
+                "status": "uncited_in_manuscript",
+                "decision_required": (
+                    "Insert a marker at a supporting sentence, retain as background "
+                    "only with an explicit rationale, or remove after author confirmation."
+                ),
+            }
+        )
+    dangling_reference_details = []
+    seen_dangling: set[tuple[str, str]] = set()
+    for row in citation_map:
+        for key in row.get("missing_keys", []):
+            key_value = str(key)
+            marker = str(row.get("marker") or "")
+            dedupe_key = (key_value, marker)
+            if dedupe_key in seen_dangling:
+                continue
+            seen_dangling.add(dedupe_key)
+            dangling_reference_details.append(
+                {
+                    "key": key_value,
+                    "marker": marker,
+                    "citation_id": row.get("citation_id"),
+                    "claim": row.get("claim"),
+                    "source_id": row.get("source_id"),
+                    "line": row.get("line"),
+                    "locator": row.get("locator"),
+                    "quote": row.get("quote"),
+                    "status": "marker_without_bibliography_record",
+                }
+            )
+
+    def first_citation_context(*keys: str) -> dict[str, Any]:
+        wanted = {str(key) for key in keys if key}
+        for citation in citation_map:
+            row_keys = {str(key) for key in citation.get("keys", [])}
+            if wanted & row_keys:
+                return citation
+        return {}
+
+    merge_decision_ledger = []
+    for index, decision in enumerate(dedupe_report.get("decisions", []), start=1):
+        canonical_key = str(decision.get("canonical_key") or "")
+        merged_keys = [str(key) for key in decision.get("merged_keys", [])]
+        citation_context = first_citation_context(canonical_key, *merged_keys)
+        reference_context = reference_by_key.get(canonical_key, {})
+        merge_decision_ledger.append(
+            {
+                **decision,
+                "decision_id": f"merge-{index:04d}",
+                "anchor_id": (
+                    citation_context.get("citation_id")
+                    or reference_context.get("anchor_id")
+                    or f"bibliography:{canonical_key}"
+                ),
+                "locator": (
+                    citation_context.get("locator")
+                    or reference_context.get("locator")
+                    or "bibliography merge decision"
+                ),
+                "quote": (
+                    citation_context.get("quote")
+                    or reference_context.get("quote")
+                    or decision.get("basis")
+                ),
+                "supporting_locators": [
+                    reference_by_key[key].get("locator")
+                    for key in [canonical_key, *merged_keys]
+                    if key in reference_by_key and reference_by_key[key].get("locator")
+                ],
+            }
+        )
+    renumber_decision_ledger = []
+    for index, change in enumerate(renumber_report.get("changes", []), start=1):
+        keys = [
+            str(change.get("key") or ""),
+            str(change.get("citation_key") or ""),
+        ]
+        citation_context = first_citation_context(*keys)
+        renumber_decision_ledger.append(
+            {
+                **change,
+                "decision_id": f"renumber-{index:04d}",
+                "anchor_id": (
+                    citation_context.get("citation_id")
+                    or f"renumber_report.changes[{index - 1}]"
+                ),
+                "locator": (
+                    citation_context.get("locator")
+                    or f"renumber_report.changes[{index - 1}]"
+                ),
+                "quote": citation_context.get("quote") or change.get("basis"),
+            }
+        )
+    decision_ledger = {
+        "merge_or_alias_decisions": merge_decision_ledger,
+        "renumber_decisions": renumber_decision_ledger,
+        "both_directions_checked": True,
+        "decision_anchor_requirement": "anchor_id, locator, and quote or explicit not_reported basis",
+    }
     fields = {
         "revised_manuscript": final_text,
         "references": references,
@@ -1775,6 +1969,7 @@ def profile_citation(
                 "external_metadata_verification": audit.get("external_metadata_verification", "not_performed"),
                 "missing_keys": audit.get("missing_keys", []),
                 "uncited_keys": audit.get("uncited_keys", []),
+                "uncited_references": uncited_reference_details,
                 "final_manuscript_sha256": sha256(final_manuscript_path) if final_manuscript_path.exists() else None,
                 "final_bibliography_sha256": sha256(final_bib) if final_bib.exists() else None,
             }
@@ -1785,14 +1980,35 @@ def profile_citation(
         "final_joint_audit": {
             "status": audit.get("status", "not_available"),
             "missing_keys": audit.get("missing_keys", []),
+            "uncited_keys": audit.get("uncited_keys", []),
             "duplicate_candidates_remaining": audit.get("duplicate_candidates", []),
             "manuscript_and_bibliography_audited_together": bool(audit),
+            "bidirectional_counts": {
+                "bibliography_entries": len(references),
+                "cited_entries": len(cited_keys),
+                "uncited_entries": len(uncited_reference_details),
+                "dangling_markers": len(dangling_reference_details),
+            },
         },
         "unresolved": {
             "missing_keys": audit.get("missing_keys", []),
+            "uncited_references": uncited_reference_details,
             "claims_requiring_source_review": [row["citation_id"] for row in citation_map if row["support"] == "unverified"],
             "external_metadata_unverified": True,
         },
+        "bidirectional_audit": {
+            "cited_keys": sorted(cited_keys),
+            "uncited_references": uncited_reference_details,
+            "dangling_citations": dangling_reference_details,
+            "status": (
+                "passed"
+                if not dangling_reference_details and not uncited_reference_details and bool(audit)
+                else "needs_review"
+                if audit
+                else "not_available"
+            ),
+        },
+        "decision_ledger": decision_ledger,
         "sources": sources,
     }
     ris_path = work / "citation-final.ris"
@@ -1812,6 +2028,9 @@ def profile_citation(
         ) or "- No merge was required or no compatible metadata pair was found.",
         "claim-support.json": claim_support,
         "reference-metadata-checks.json": reference_metadata_checks,
+        "uncited-references.json": uncited_reference_details,
+        "dangling-citations.json": dangling_reference_details,
+        "decision-ledger.json": decision_ledger,
         "assertion_citation_map.json": citation_map,
         "final-joint-audit.json": fields["final_joint_audit"],
     }
