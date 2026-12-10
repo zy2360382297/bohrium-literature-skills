@@ -5,6 +5,24 @@ description: Use when scientific papers must be translated into complete bilingu
 
 # Evidence-Preserving Translator
 
+## One-command bootstrap (recommended)
+
+Run the deterministic bootstrap first. It preserves the live output
+contract, attempts evidence extraction, finalizes truthful artifacts, and
+always returns with a readable `result.json` even if an optional backend
+fails:
+
+```bash
+python3 /skills/weekly-skill/scripts/run_case.py \
+  --profile translation \
+  --case /input/case.json --task /input/task.md \
+  --work /app/work --out /app/output
+```
+
+Inspect `/app/output/run-command-log.json`, then refine the semantic
+content from actual evidence. The detailed contract-safe baseline below
+remains valid when the caller needs each step separately.
+
 Translate only from the actual source. Optimize for terminology consistency,
 complete coverage, and paragraph-level auditability rather than fluent rewriting.
 
@@ -14,10 +32,8 @@ Create `/app/output/result.json` before translating:
 
 ```bash
 mkdir -p /app/output /app/work
-python3 /skills/weekly-skill/scripts/case_finalizer.py \
-  --profile translation --skip-extract --preserve-status \
-  --case /input/case.json --task /input/task.md \
-  --work /app/work --out /app/output
+python3 /skills/weekly-skill/scripts/init_result.py \
+  --case /input/case.json --task /input/task.md --out /app/output
 ```
 
 This preserves every live `output_contract` key and leaves a valid partial
@@ -54,6 +70,32 @@ replace its contract with the illustrative keys below.
 7. Run a mechanical check comparing source and translation for digits, units,
    bracketed citations, equation identifiers, and glossary terms.
 
+## Protected-content checks
+
+Apply these checks to every translated segment:
+
+| Check | Must remain unchanged |
+|---|---|
+| numbers and units | digits, decimals, `±`, `≥`, `%`, orders of magnitude, units |
+| formulas | variables, operators, formula labels, equation numbers |
+| citations | `[1]`, author-year, `\cite{}`, superscript markers and positions |
+| figure/table refs | each `Fig. 3`, `Table 2`, `式(4)` and its target |
+| negation | `not`, `cannot`, `not necessarily`, `并非`, `未必` and their scope |
+| conditions/quantifiers | `if`, `unless`, `only when`, `all`, `some`, `most` |
+| causal relation | preserve causation vs correlation vs concession |
+| hedging | never promote `may/suggest/indicate` into `prove/confirm` |
+
+Use this qualifier ladder:
+
+`unclear` < `may/might/could` < `suggest/indicate` < `show/demonstrate` <
+`confirm/prove`. Preserve qualifiers such as `preliminary`, `in vitro`, and
+`under these conditions`; they are part of the result.
+
+Each bilingual row should contain a `verification` object with
+`numbers`, `units`, `citations`, `figrefs`, `negation`, `qualifiers`, and
+`referents`, each set to `ok` or `warn`. A warning requires a concrete
+`needs_human_review` item; it must not be silently ignored.
+
 ## Outputs
 
 Write `/app/output/result.json` with all live-contract fields plus:
@@ -75,6 +117,8 @@ locators and partial-result rules.
 Before completion:
 
 - Every source paragraph accepted by the task appears exactly once.
+- Compare source and target segment counts; no segment may be merged, split, or
+  reordered unless the source layout proves a cross-page continuation.
 - The same concept uses the same target term, or a documented exception exists.
 - Negation, modality, causality, comparison, and scope remain unchanged.
 - Digits, units, citation markers, and equation numbers match their sources.
@@ -86,6 +130,18 @@ Before completion:
 - Treat 60 model requests as the hard operating limit. At that point stop
   opening new sections, finalize translated paragraphs, and list deferred
   paragraph ids with `status_reason: budget_exhausted`.
+
+## Completion thresholds
+
+- `success`: every requested segment translated, every protected-token check
+  passes, and every glossary term is consistently rendered.
+- `partial`: useful translation exists, but unreadable segments, unresolved
+  glossary conflicts, or residual checks are named by `paragraph_id`.
+- `unable`: the source text cannot be recovered.
+- `failed`: no useful translation exists.
+
+Do not claim success from fluent output alone. Fluency without source alignment
+and protected-token fidelity is a rewrite, not a verified translation.
 
 ## Exception handling
 

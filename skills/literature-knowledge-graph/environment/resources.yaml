@@ -1,0 +1,58 @@
+entrypoint: "python3 /skills/weekly-skill/scripts/run_case.py --profile graph --case /input/case.json --task /input/task.md --work /app/work --out /app/output"
+challenge_id: "product-arena-10-760d1a0b"
+language: python
+python: ">=3.10"
+working_dir: /app/work
+output_dir: /app/output
+summary: "Evidence-bound nodes, edges, conflicts and graph queries"
+network: false
+
+env:
+  WEEKLY_SKILL_PROFILE: "graph"
+  WEEKLY_SKILL_CASE: /input/case.json
+  WEEKLY_SKILL_WORK: /app/work
+  WEEKLY_SKILL_OUT: /app/output
+
+optional_packages:
+  - name: pymupdf
+    why: preferred PDF text, block, table and render backend
+    fallback: pypdf text extraction, then direct text/JATS/JSON readers
+  - name: pypdf
+    why: text-only PDF fallback
+    fallback: report unreadable pages honestly
+  - name: pytesseract
+    why: OCR for pages without a text layer
+    fallback: record the unreadable page and OCR-unavailable reason
+
+system_tools:
+  - name: tesseract
+    required: false
+    fallback: no OCR; preserve page-level uncertainty
+  - name: latexmk
+    required: false
+    fallback: use pdflatex/bibtex or retain source and build logs
+
+degradation:
+  - when: optional parser or OCR is unavailable
+    then: retain a partial result.json and list the exact failed source/page
+  - when: one semantic enrichment step fails
+    then: preserve the contract-safe baseline and existing artifacts
+  - when: the live output contract differs from the examples
+    then: preserve every live key and never fabricate a formal case answer
+
+resources:
+  - SKILL.md
+  - scripts/run_case.py
+  - scripts/init_result.py
+  - scripts/case_finalizer.py
+  - scripts/pdf_evidence.py
+  - scripts/validate_result.py
+  - references/evidence-contract.md
+  - references/finalizer-workflow.md
+  - references/scorecard.md
+
+limits:
+  files: 50
+  file_bytes: 512000
+  total_bytes: 2097152
+  symlinks: forbidden

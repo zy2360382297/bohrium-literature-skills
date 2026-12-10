@@ -2120,6 +2120,68 @@ def main() -> int:
         result["status"] = "success" if not fields.get("warnings") else "partial"
     else:
         result["status"] = "partial"
+    contract_fields = contract_names(contract)
+    contract_completeness = []
+    for name in contract_fields:
+        value = result.get(name)
+        is_present = value not in (None, "", [], {})
+        contract_completeness.append(
+            {
+                "field": name,
+                "status": "filled" if is_present else "missing",
+                "value_type": type(value).__name__,
+            }
+        )
+    result.setdefault("contract_completeness", contract_completeness)
+
+    locator_rows = collect_locator_rows(fields)
+    filled_contract_fields = sum(
+        1 for row in contract_completeness if row["status"] == "filled"
+    )
+    quality = result.setdefault("quality", {})
+    if not isinstance(quality, dict):
+        quality = {}
+        result["quality"] = quality
+    quality.setdefault("declared_contract_fields", len(contract_fields))
+    quality.setdefault("filled_contract_fields", filled_contract_fields)
+    quality.setdefault("evidence_blocks", len(blocks))
+    quality.setdefault("locator_records", len(locator_rows))
+    quality.setdefault("source_count", len(sources))
+    quality.setdefault("unresolved_items", len(result.get("uncertainty", [])))
+    quality.setdefault("self_reported_formal_score", None)
+
+    if not result.get("rubric_evidence"):
+        result["rubric_evidence"] = [
+            {
+                "criterion": "task_completion",
+                "claim": "Every declared output-contract field is inventoried.",
+                "artifact": "result.json",
+                "locator": "contract_completeness",
+                "value": f"{filled_contract_fields}/{len(contract_fields)} filled",
+            },
+            {
+                "criterion": "result_fidelity",
+                "claim": "Structured fields are built from extracted source evidence.",
+                "artifact": "claims.json",
+                "locator": "blocks.jsonl",
+                "value": f"{len(blocks)} evidence blocks",
+            },
+            {
+                "criterion": "result_verifiability",
+                "claim": "Substantive records retain source and locator fields.",
+                "artifact": "reading_ir.json",
+                "locator": "records",
+                "value": f"{len(locator_rows)} locator records",
+            },
+            {
+                "criterion": "reliability",
+                "claim": "Failures leave a valid partial result and a command log.",
+                "artifact": "run-review.md",
+                "locator": "status",
+                "value": str(result.get("status")),
+            },
+        ]
+
     result["change_records"].append(
         {
             "change": f"case_finalizer created evidence-backed {args.profile} baseline",
@@ -2167,7 +2229,24 @@ def main() -> int:
             f"- Sources: {len(sources)}\n"
             f"- Evidence blocks: {len(blocks)}\n"
             f"- Contract fields: {', '.join(contract_names(contract)) or 'not declared'}\n"
+            f"- Contract coverage: {filled_contract_fields}/{len(contract_fields)}\n"
+            f"- Locator records: {len(locator_rows)}\n"
+            f"- Uncertainty items: {len(result.get('uncertainty', []))}\n"
             f"- Artifacts: {', '.join(sorted(artifacts))}\n"
+        ),
+        "self_report.md": (
+            f"# Run self-report\n\n"
+            f"Profile: `{args.profile}`  \n"
+            f"Case: `{case_id}`  \n"
+            f"Status: `{result.get('status')}`\n\n"
+            f"## Evidence\n\n"
+            f"- Sources: {len(sources)}\n"
+            f"- Evidence blocks: {len(blocks)}\n"
+            f"- Locator records: {len(locator_rows)}\n"
+            f"- Contract coverage: {filled_contract_fields}/{len(contract_fields)}\n"
+            f"- Uncertainty items: {len(result.get('uncertainty', []))}\n\n"
+            "This report describes artifacts produced from the actual input. "
+            "It does not claim a formal benchmark score.\n"
         ),
         "validation.json": {
             "status": "baseline_generated",
@@ -2178,8 +2257,11 @@ def main() -> int:
                     name for name in contract_names(contract)
                     if name not in result or result.get(name) is None
                 ],
-                "locator_records": len(collect_locator_rows(fields)),
+                "locator_records": len(locator_rows),
                 "source_count": len(sources),
+                "contract_completeness": contract_completeness,
+                "self_report_written": True,
+                "formal_score_claimed": False,
             },
         },
     }

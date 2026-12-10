@@ -5,6 +5,24 @@ description: Use when academic prose needs auditable minimal edits while preserv
 
 # Academic Language Polisher
 
+## One-command bootstrap (recommended)
+
+Run the deterministic bootstrap first. It preserves the live output
+contract, attempts evidence extraction, finalizes truthful artifacts, and
+always returns with a readable `result.json` even if an optional backend
+fails:
+
+```bash
+python3 /skills/weekly-skill/scripts/run_case.py \
+  --profile polish \
+  --case /input/case.json --task /input/task.md \
+  --work /app/work --out /app/output
+```
+
+Inspect `/app/output/run-command-log.json`, then refine the semantic
+content from actual evidence. The detailed contract-safe baseline below
+remains valid when the caller needs each step separately.
+
 Improve language without changing the science. Treat every substantive
 alteration as a reviewable edit.
 
@@ -14,10 +32,8 @@ Create a valid partial result before revising prose:
 
 ```bash
 mkdir -p /app/output /app/work
-python3 /skills/weekly-skill/scripts/case_finalizer.py \
-  --profile polish --skip-extract --preserve-status \
-  --case /input/case.json --task /input/task.md \
-  --work /app/work --out /app/output
+python3 /skills/weekly-skill/scripts/init_result.py \
+  --case /input/case.json --task /input/task.md --out /app/output
 ```
 
 Preserve every live contract field. The baseline may be partial; do not stop
@@ -49,6 +65,48 @@ requested grammar, terminology, and register, keep the text identical and emit
 one `no_change` edit-log entry with the reason. Never create edits merely to make
 the log non-empty.
 
+## Edit taxonomy
+
+Use one of these concrete types for each substantive edit:
+
+`grammar`, `syntax`, `collocation`, `punctuation`, `wording`, `terminology`,
+`register`, `split`, `connector`, `translation`, or `format`.
+
+Each edit record must contain `original`, `revised`, `type`, `reason`,
+`location`, and `risk`. The reason must identify the actual problem; generic
+"optimized expression" or "improved fluency" is not a valid reason.
+
+## Conservation rules
+
+Never change any of the following unless the task explicitly requests it:
+
+- numbers, units, significant digits, symbols, percentages, orders of magnitude
+- citation numbers, figure/table references, equation labels
+- negation scope, conditions, quantifiers, comparison direction
+- causal versus correlational meaning
+- hedging strength
+
+Qualifier ladder:
+
+`unclear` < `may/might/could` < `suggest/indicate` < `show/demonstrate` <
+`confirm/prove`.
+
+Preserve scope words such as `preliminary`, `in vitro`, `under these
+conditions`, `some`, `most`, and `only when`.
+
+## Register checks
+
+| Target genre | Preserve | Reject |
+|---|---|---|
+| journal paper | concise objective claims and calibrated hedging | promotional or absolute language |
+| thesis | coherent chapter-level terminology | colloquial repetition or term drift |
+| grant proposal | concrete feasibility and bounded impact | unsupported promises |
+| reviewer response | direct point-by-point professionalism | defensive or emotional wording |
+| abstract | background/method/result/conclusion/significance | connector-heavy or translationese prose |
+
+For Chinese-to-English or English-to-Chinese work, back-translate high-risk
+sentences containing negation, quantities, conditions, or causal claims.
+
 ## Outputs
 
 Write `/app/output/result.json` with all `output_contract` fields and:
@@ -79,6 +137,9 @@ when a requested edit cannot be made safely.
 - Treat 60 model requests as the hard operating limit. Finalize covered
   paragraphs, mark unprocessed locators as `deferred`, and never let polishing
   prevent the contract-complete result from being written.
+- `success` requires all requested paragraphs covered and all protected-token
+  checks passing. Otherwise use `partial` and name every unresolved locator and
+  reason.
 
 ## Exception handling
 

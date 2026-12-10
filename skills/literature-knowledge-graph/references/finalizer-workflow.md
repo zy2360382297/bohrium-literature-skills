@@ -1,6 +1,13 @@
 # Deterministic baseline and contract completion
 
-Run the local finalizer before semantic drafting:
+Create a minimal contract skeleton before semantic drafting:
+
+```bash
+python3 /skills/weekly-skill/scripts/init_result.py \
+  --case /input/case.json --task /input/task.md --out /app/output
+```
+
+After substantive work, run the local finalizer to fill only missing fields:
 
 ```bash
 python3 /skills/weekly-skill/scripts/case_finalizer.py \

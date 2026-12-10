@@ -5,6 +5,24 @@ description: Use when drafting evidence-grounded academic introductions or relat
 
 # Related Work Writer
 
+## One-command bootstrap (recommended)
+
+Run the deterministic bootstrap first. It preserves the live output
+contract, attempts evidence extraction, finalizes truthful artifacts, and
+always returns with a readable `result.json` even if an optional backend
+fails:
+
+```bash
+python3 /skills/weekly-skill/scripts/run_case.py \
+  --profile related \
+  --case /input/case.json --task /input/task.md \
+  --work /app/work --out /app/output
+```
+
+Inspect `/app/output/run-command-log.json`, then refine the semantic
+content from actual evidence. The detailed contract-safe baseline below
+remains valid when the caller needs each step separately.
+
 Build a research narrative from supplied evidence. Compare papers by problem,
 method, data, and evaluation rather than concatenating abstracts.
 
@@ -14,10 +32,8 @@ Create a valid partial output before drafting:
 
 ```bash
 mkdir -p /app/output /app/work
-python3 /skills/weekly-skill/scripts/case_finalizer.py \
-  --profile related --skip-extract --preserve-status \
-  --case /input/case.json --task /input/task.md \
-  --work /app/work --out /app/output
+python3 /skills/weekly-skill/scripts/init_result.py \
+  --case /input/case.json --task /input/task.md --out /app/output
 ```
 
 Preserve every live `output_contract` key. Update its values rather than
@@ -46,6 +62,27 @@ replacing them with a custom schema.
 6. Map each contribution to the method, result, figure/table, or section that
    supports it. Include scope and caveats.
 7. Verify citation markers and reference metadata before finalizing.
+
+## Four-part manuscript structure
+
+Write four visibly connected parts:
+
+1. **Research background**: concrete problem, operational constraints, and why
+   existing capability is insufficient. Avoid generic "increasing attention".
+2. **Grouped related work**: group by research problem or technical route, with
+   at least two works per route when the literature supports it. Compare method,
+   data, evaluation, result, and shared cost. Do not list papers one by one.
+3. **Research gap**: derive two or three gaps from cited limitations,
+   under-covered settings, or conflicting evidence. Explain why existing routes
+   do not close each gap and map it to the corresponding contribution.
+4. **Contributions**: three or four bounded contribution statements, each mapped
+   to a method/result/figure/table locator. Preserve scope and avoid unsupported
+   "first", "fully", or "best" claims.
+
+Suggested body length unless the task overrides it: background 150-260
+characters/words in the source language's normal scholarly density, related
+work 400-700, gap 150-300, contributions 3-4 items. The task instruction always
+wins.
 
 ## Outputs
 
@@ -78,6 +115,10 @@ comparison must point to a supplied source span.
   required when the supplied literature supports them.
 - Use at most two drafting/repair passes per section; record unresolved evidence
   gaps instead of looping for additional prose polish.
+- Every citation marker must resolve to an input bibliography key. If support is
+  unavailable, use `[CITATION_NEEDED: claim]` rather than inventing a reference.
+- Every number in prose must occur in the supplied material; derived or
+  illustrative values are forbidden.
 
 ## Exception handling
 

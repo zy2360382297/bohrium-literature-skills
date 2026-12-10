@@ -5,6 +5,24 @@ description: Use when scientific claims must become atomic, machine-readable ass
 
 # Evidence-Bound Nanopublications
 
+## One-command bootstrap (recommended)
+
+Run the deterministic bootstrap first. It preserves the live output
+contract, attempts evidence extraction, finalizes truthful artifacts, and
+always returns with a readable `result.json` even if an optional backend
+fails:
+
+```bash
+python3 /skills/weekly-skill/scripts/run_case.py \
+  --profile nanopublication \
+  --case /input/case.json --task /input/task.md \
+  --work /app/work --out /app/output
+```
+
+Inspect `/app/output/run-command-log.json`, then refine the semantic
+content from actual evidence. The detailed contract-safe baseline below
+remains valid when the caller needs each step separately.
+
 Make each assertion independently assessable. Keep evidence minimal and exact.
 
 ## Contract-safe baseline (required first)
@@ -13,10 +31,8 @@ Initialize the live output contract before claim extraction:
 
 ```bash
 mkdir -p /app/output /app/work
-python3 /skills/weekly-skill/scripts/case_finalizer.py \
-  --profile nanopublication --skip-extract --preserve-status \
-  --case /input/case.json --task /input/task.md \
-  --work /app/work --out /app/output
+python3 /skills/weekly-skill/scripts/init_result.py \
+  --case /input/case.json --task /input/task.md --out /app/output
 ```
 
 Keep the resulting contract keys and partial status as the safety net. Add
@@ -50,6 +66,36 @@ assertions to the live fields instead of creating a different top-level schema.
 7. Check each assertion for overgeneralization, subject confusion, wrong causal
    direction, missing scope, and evidence that only mentions a concept without
    supporting the relation.
+
+## Atomic assertion rules
+
+One nanopublication should express one independently verifiable assertion.
+Preserve:
+
+- subject, relation/predicate, and object exactly as supported;
+- comparison direction and magnitude;
+- population, sample, material, model, dataset, dose, temperature, time, and
+  other validity conditions;
+- whether the statement is the authors' claim, a quoted claim, an observation,
+  or an inference;
+- source identity and the shortest contiguous evidence span.
+
+Do not split a relation from the conditions needed to interpret it. Do not merge
+two papers' conditions or numeric results. Generic co-occurrence is not evidence
+for a causal or comparative assertion.
+
+Use this evidence decision tree:
+
+1. Explicit source statement -> `evidence_type: direct`.
+2. Necessary conclusion from two or more quoted premises -> `inference`, listing
+   every premise.
+3. Merely plausible from background knowledge -> do not emit the assertion;
+   record the candidate in `uncertainty`.
+
+Every assertion receives `quality_flags` for concerns such as
+`small_sample`, `observational`, `in_vitro`, `model_only`, `scope_limited`,
+`conflicting_evidence`, or `needs_human_review`. These flags are evidence about
+the source, not cosmetic labels.
 
 ## Outputs
 
@@ -102,6 +148,18 @@ source locators and honest partial statuses.
   extraction loop. Start with conclusion, then result, then limitation-bound
   claims. Use at most two refinement passes and finalize with explicit
   uncertainty when the budget is reached.
+
+## Completion thresholds
+
+Before `status: success`, verify:
+
+- every assertion is atomic and has a stable local ID;
+- every assertion has a source ID, exact locator, and short verbatim quote;
+- every numeric value appears in the cited evidence span;
+- conditions and limitations are not separated from the assertion they qualify;
+- provenance fields are present and not inferred from a title alone;
+- local hashes are not described as canonical nanopublication identifiers;
+- the audit script reports no blocking unsupported assertion.
 
 ## Example (illustrative only)
 

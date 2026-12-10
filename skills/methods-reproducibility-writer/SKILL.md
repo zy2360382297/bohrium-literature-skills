@@ -5,6 +5,24 @@ description: Use when methods and experiments sections must be drafted from sour
 
 # Methods Reproducibility Writer
 
+## One-command bootstrap (recommended)
+
+Run the deterministic bootstrap first. It preserves the live output
+contract, attempts evidence extraction, finalizes truthful artifacts, and
+always returns with a readable `result.json` even if an optional backend
+fails:
+
+```bash
+python3 /skills/weekly-skill/scripts/run_case.py \
+  --profile methods \
+  --case /input/case.json --task /input/task.md \
+  --work /app/work --out /app/output
+```
+
+Inspect `/app/output/run-command-log.json`, then refine the semantic
+content from actual evidence. The detailed contract-safe baseline below
+remains valid when the caller needs each step separately.
+
 Write an exact, executable account of what was done. Capture absence as a fact.
 
 ## Contract-safe baseline (required first)
@@ -13,10 +31,8 @@ Create a valid partial methods result before reading every log/config:
 
 ```bash
 mkdir -p /app/output /app/work
-python3 /skills/weekly-skill/scripts/case_finalizer.py \
-  --profile methods --skip-extract --preserve-status \
-  --case /input/case.json --task /input/task.md \
-  --work /app/work --out /app/output
+python3 /skills/weekly-skill/scripts/init_result.py \
+  --case /input/case.json --task /input/task.md --out /app/output
 ```
 
 Preserve every live contract key. The baseline is a safety net, not a completed
@@ -43,6 +59,45 @@ methods section.
 6. Compare baselines under matched budgets and conditions. Preserve unavailable
    or unreported fields in a missing-information checklist.
 7. Attach limitations to concrete failure scenarios and ranges.
+
+## Six required sections
+
+Cover these six elements explicitly, unless the live task says otherwise:
+
+1. `method_steps`: ordered operations with input, action, output, decision
+   conditions, preprocessing, checkpoints, and stopping rules.
+2. `experimental_setup`: train/validation/test separation, hardware, software
+   versions, seeds, repetitions, and environment.
+3. `parameters`: name, value, unit, affected object, and exact source locator.
+4. `datasets`: name, version, size, preprocessing, split method/ratio/seed, and
+   role of each subset.
+5. `comparisons`: baseline identity/version, matched and unmatched budgets,
+   metrics, and statistical treatment.
+6. `reproducibility_limitations`: code/data access, exact commands, environment,
+   and concrete failure scenarios or applicability boundaries.
+
+Absence is a factual result: write "not reported in supplied material" and add
+the item to `missing_information` or `human_confirm`.
+
+## Fact and number verification
+
+Each parameter, seed, command, version, hardware item, metric, dataset, split,
+baseline, and method claim should have a fact record:
+
+```json
+{
+  "claim": "what the output states",
+  "value": "exact value or descriptor",
+  "kind": "parameter|seed|command|version|hardware|metric|dataset|split|method|baseline|other",
+  "source": "relative path:line or supplied paragraph locator",
+  "source_quote": "verbatim source excerpt"
+}
+```
+
+Re-check every numeric value used in prose against its declared source. Values
+found only in prose but absent from config/log/code are `reported_only`; values
+with no source are `needs_confirm`. Preserve conflicting values from different
+files rather than averaging or silently choosing one.
 
 ## Outputs
 
@@ -79,6 +134,10 @@ Also write `methods.md`, `parameters.jsonl`, and
 - Before success, cover ordered steps, input/output contracts, dataset splits,
   matched budgets, seeds, commands, environment, metrics, statistics, and a
   concrete missing-information list.
+- `success` requires all six sections present, no unverified numeric fact, and
+  no contract key silently missing. Material gaps already disclosed through
+  `needs_confirm` do not prevent success when the task requested an honest
+  reconstruction.
 
 Read [references/evidence-contract.md](references/evidence-contract.md) before
 finalizing source locators.

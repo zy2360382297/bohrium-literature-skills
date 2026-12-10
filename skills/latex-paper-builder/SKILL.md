@@ -5,6 +5,24 @@ description: Use when source materials must become an editable LaTeX manuscript 
 
 # LaTeX Paper Builder
 
+## One-command bootstrap (recommended)
+
+Run the deterministic bootstrap first. It preserves the live output
+contract, attempts evidence extraction, finalizes truthful artifacts, and
+always returns with a readable `result.json` even if an optional backend
+fails:
+
+```bash
+python3 /skills/weekly-skill/scripts/run_case.py \
+  --profile latex \
+  --case /input/case.json --task /input/task.md \
+  --work /app/work --out /app/output
+```
+
+Inspect `/app/output/run-command-log.json`, then refine the semantic
+content from actual evidence. The detailed contract-safe baseline below
+remains valid when the caller needs each step separately.
+
 Deliver compilable source, not a static facsimile. Preserve the template and
 record the build environment.
 
@@ -14,10 +32,8 @@ Create a valid partial result before editing the manuscript:
 
 ```bash
 mkdir -p /app/output /app/work
-python3 /skills/weekly-skill/scripts/case_finalizer.py \
-  --profile latex --skip-extract --preserve-status \
-  --case /input/case.json --task /input/task.md \
-  --work /app/work --out /app/output
+python3 /skills/weekly-skill/scripts/init_result.py \
+  --case /input/case.json --task /input/task.md --out /app/output
 ```
 
 Preserve every live contract key and the partial status until a real build and
@@ -47,6 +63,29 @@ all requested source/evidence products exist.
 7. Render at least the first PDF page to PNG when a renderer is available.
 8. Verify that the `.tex`, `.bib`, assets, compiled PDF, build log, and source map
    are present and internally consistent.
+
+## Build and diagnosis gates
+
+1. Discover the actual main `.tex`; if several projects/mains exist, follow the
+   task or record the ambiguity instead of choosing by filename alone.
+2. Snapshot the original project in `/app/work`; never overwrite the supplied
+   template in place.
+3. Record a baseline build when possible: command, engine version, package
+   versions, log path, exit code, and first root error.
+4. For each repair round, address one root cause, record file/line and
+   before/after anchors, then rebuild. Stop after three unsuccessful rounds
+   using the same strategy.
+5. Keep bibliography mode consistent: BibTeX/natbib versus Biber/biblatex.
+   Perform the required passes until citations and cross-references stabilize.
+6. Build the final PDF from the exact source delivered under `/app/output`, not
+   from a different working copy.
+7. Run a second clean build in an empty build directory when practical and
+   record whether the resulting PDF hash is identical. A different hash must be
+   investigated and disclosed; it does not automatically imply scientific
+   mismatch.
+8. Inspect the rendered affected pages for clipping, overlap, missing fonts,
+   table overflow, and equation errors. Never claim visual success without
+   opening a real render.
 
 ## Outputs
 
@@ -86,6 +125,11 @@ source and partial-result rules.
   editable source linked from `result.json`, and a real preview rendered from
   that PDF. If the engine or renderer is absent, retain source and logs and use
   an honest `partial` or `failed` result.
+- `success` additionally requires all required files present, citations and
+  references resolved, template fields preserved, requested equations/tables
+  retained, and no unresolved first root error.
+- Do not use `\resizebox`, global font shrinking, clipping, or a screenshot to
+  hide layout failures when a semantic table/equation repair is required.
 
 ## Example (illustrative only)
 

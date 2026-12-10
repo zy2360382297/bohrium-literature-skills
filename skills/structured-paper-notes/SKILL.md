@@ -5,6 +5,24 @@ description: Use when real papers must become chapter-aligned scientific paper c
 
 # Structured Paper Notes
 
+## One-command bootstrap (recommended)
+
+Run the deterministic bootstrap first. It preserves the live output
+contract, attempts evidence extraction, finalizes truthful artifacts, and
+always returns with a readable `result.json` even if an optional backend
+fails:
+
+```bash
+python3 /skills/weekly-skill/scripts/run_case.py \
+  --profile notes \
+  --case /input/case.json --task /input/task.md \
+  --work /app/work --out /app/output
+```
+
+Inspect `/app/output/run-command-log.json`, then refine the semantic
+content from actual evidence. The detailed contract-safe baseline below
+remains valid when the caller needs each step separately.
+
 Follow the paper's own argument instead of applying a generic abstract template.
 Record provenance before summarizing.
 
@@ -14,10 +32,8 @@ Create a valid partial result before reading the whole paper:
 
 ```bash
 mkdir -p /app/output /app/work
-python3 /skills/weekly-skill/scripts/case_finalizer.py \
-  --profile notes --skip-extract --preserve-status \
-  --case /input/case.json --task /input/task.md \
-  --work /app/work --out /app/output
+python3 /skills/weekly-skill/scripts/init_result.py \
+  --case /input/case.json --task /input/task.md --out /app/output
 ```
 
 Preserve every live `output_contract` key from this file. A later extraction
@@ -48,6 +64,35 @@ page ranges.
 7. Separate author claims from reviewer interpretation. Mark items not reported
    in the material.
 
+## Section-note protocol
+
+For every paper section, record:
+
+| Field | Required content |
+|---|---|
+| `purpose` | what this section is trying to establish |
+| `method_or_argument` | data/model/conditions or the argument used |
+| `results` | findings, numbers, comparison direction, and baseline |
+| `conclusion` | only the authors' conclusion, not model inference |
+| `link` | how it follows from the prior section and leads to the next |
+| `anchors` | section/page/block/table/figure/equation locators |
+
+Use the paper's own section order. If a heading cannot be recognized, fall back
+to page/block order and record `outline_quality: low` instead of inventing a
+section tree.
+
+## Paper-card completeness
+
+When supported by the task, include:
+
+`research_question`, `data_material`, `methods_and_conditions`,
+`main_findings`, `conclusions`, `limitations`, `assumptions`, `terms`,
+`contributions`, and `reported_metrics`.
+
+Each substantive field needs a short verbatim quote and a locator. Keep sample
+size, split, parameter, comparison, direction, uncertainty, and validity
+conditions. Use `not_reported` or `cannot_determine` explicitly; do not omit a
+field silently.
 ## Outputs
 
 Write `/app/output/result.json` with all `output_contract` fields, plus:
@@ -83,6 +128,9 @@ finalizing locators.
   populated, every requested section appears in source order, every finding has
   a mechanism/condition or an uncertainty note, and all locators resolve to
   extracted blocks or supplied paragraph ids.
+- Verify section coverage, paragraph coverage, and evidence-link coverage.
+  Any unresolved anchor blocks success and must be rewritten or named in
+  `uncertainty`. The same quote must not be used to support unrelated claims.
 
 ## Exception handling
 

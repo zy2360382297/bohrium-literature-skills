@@ -5,6 +5,24 @@ description: Use when evidence-bound scientific knowledge graphs must be built f
 
 # Literature Knowledge Graph
 
+## One-command bootstrap (recommended)
+
+Run the deterministic bootstrap first. It preserves the live output
+contract, attempts evidence extraction, finalizes truthful artifacts, and
+always returns with a readable `result.json` even if an optional backend
+fails:
+
+```bash
+python3 /skills/weekly-skill/scripts/run_case.py \
+  --profile graph \
+  --case /input/case.json --task /input/task.md \
+  --work /app/work --out /app/output
+```
+
+Inspect `/app/output/run-command-log.json`, then refine the semantic
+content from actual evidence. The detailed contract-safe baseline below
+remains valid when the caller needs each step separately.
+
 Build only nodes and edges supported by the supplied corpus. Keep source
 identity and experimental scope separate across papers.
 
@@ -14,10 +32,8 @@ Before evidence extraction, create a valid partial graph result:
 
 ```bash
 mkdir -p /app/output /app/work
-python3 /skills/weekly-skill/scripts/case_finalizer.py \
-  --profile graph --skip-extract --preserve-status \
-  --case /input/case.json --task /input/task.md \
-  --work /app/work --out /app/output
+python3 /skills/weekly-skill/scripts/init_result.py \
+  --case /input/case.json --task /input/task.md --out /app/output
 ```
 
 The finalizer must extend the live `output_contract`, not replace it. If any
@@ -52,6 +68,62 @@ the exact gap.
    must include supporting node/edge ids and evidence; impossible or unsupported
    queries return an explicit empty/unknown answer.
 
+## Graph schema and evidence gates
+
+Write `nodes` and `edges` as structured records. Each substantive node should
+contain:
+
+```json
+{
+  "node_id": "stable local id",
+  "label": "surface or normalized name",
+  "type": "author|material|method|task|metric|finding|dataset|other",
+  "aliases": [],
+  "source_id": "independent paper source id",
+  "paragraph_id": "supplied paragraph id",
+  "quote": "short verbatim source excerpt",
+  "evidence_type": "direct|contextual|inferred"
+}
+```
+
+Each edge should contain:
+
+```json
+{
+  "edge_id": "stable local id",
+  "source": "node id",
+  "relation": "uses|evaluates_on|reports|compares_with|supports|contradicts|...",
+  "target": "node id",
+  "direction": "source_to_target",
+  "conditions": [],
+  "source_id": "independent paper source id",
+  "paragraph_id": "supplied paragraph id",
+  "quote": "short verbatim source excerpt",
+  "evidence_strength": "direct|partial|inferred",
+  "evidence_type": "author_claim|quoted_claim|observation|inference"
+}
+```
+
+Do not promote co-occurrence into a relation. Do not transfer a method/model
+label into evidence that two papers used the same physical sample, dataset,
+model instance, or experimental condition. Cross-paper conceptual links, when
+required, must be separate from paper-local evidence edges and must carry an
+explicit merge rationale.
+
+## Alias and conflict decisions
+
+`alias_decisions` must record both accepted and rejected candidates:
+
+- accepted only with an explicit acronym definition, exact bibliographic
+  identity, or task-provided mapping;
+- rejected when the names are generic, overbroad, or refer to different
+  samples/models/conditions;
+- same-name candidates from different papers remain separate unless identity is
+  demonstrated.
+
+`conflicts` must preserve different conditions, observations, populations,
+measurements, or conclusions. Never average them or choose one silently.
+
 ## Outputs
 
 Write `/app/output/result.json` with all original contract fields, plus:
@@ -69,6 +141,11 @@ Write `/app/output/result.json` with all original contract fields, plus:
 
 Also write `nodes.jsonl`, `edges.jsonl`, `graph.json`, and `queries.json`.
 Every substantial node and edge needs at least one independent source locator.
+
+Each query record should include `query_id`, the natural-language query, result
+node/edge ids, supporting evidence, and `status:
+answered|empty|unable`. At least three distinct queries must actually execute
+against the exported graph.
 
 ## Cross-paper rules
 
@@ -90,6 +167,20 @@ Every substantial node and edge needs at least one independent source locator.
 - No usable relations: return the verified entity graph and explain why relation
   extraction is partial.
 - Invalid query: return `status: unable` for that query with the reason.
+
+## Completion thresholds
+
+- Every edge endpoint resolves to an existing node.
+- Every substantive node and edge has an independent paper `source_id`,
+  paragraph locator, and verbatim quote.
+- No root DOI/title/author metadata is copied to the secondary paper.
+- At least three real query executions are retained with their results.
+- `alias_decisions` and `conflicts` explain merge and non-merge choices.
+- PDF-like page numbers are absent unless the input actually provided PDF page
+  numbers. JATS paragraph IDs remain paragraph IDs.
+
+If any of these gates fails, keep `status: partial` and list the exact failed
+node/edge/query in `uncertainty`.
 
 Read [references/evidence-contract.md](references/evidence-contract.md) before
 finalizing provenance.

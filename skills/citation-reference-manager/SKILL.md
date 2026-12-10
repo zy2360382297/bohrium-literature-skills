@@ -5,6 +5,24 @@ description: Use when academic citations must be inserted, reordered, deduplicat
 
 # Citation Reference Manager
 
+## One-command bootstrap (recommended)
+
+Run the deterministic bootstrap first. It preserves the live output
+contract, attempts evidence extraction, finalizes truthful artifacts, and
+always returns with a readable `result.json` even if an optional backend
+fails:
+
+```bash
+python3 /skills/weekly-skill/scripts/run_case.py \
+  --profile citation \
+  --case /input/case.json --task /input/task.md \
+  --work /app/work --out /app/output
+```
+
+Inspect `/app/output/run-command-log.json`, then refine the semantic
+content from actual evidence. The detailed contract-safe baseline below
+remains valid when the caller needs each step separately.
+
 Make every in-text citation point to a real, correctly described reference and
 the sentence it supports.
 
@@ -14,10 +32,8 @@ Before manipulating citations, create a contract-complete partial result:
 
 ```bash
 mkdir -p /app/output /app/work
-python3 /skills/weekly-skill/scripts/case_finalizer.py \
-  --profile citation --skip-extract --preserve-status \
-  --case /input/case.json --task /input/task.md \
-  --work /app/work --out /app/output
+python3 /skills/weekly-skill/scripts/init_result.py \
+  --case /input/case.json --task /input/task.md --out /app/output
 ```
 
 Preserve the live keys and update them in place. Never let the process end
@@ -45,6 +61,38 @@ without `/app/output/result.json`, even when the bibliography is malformed.
    reordering. Update all markers and maintain consistent punctuation/style.
 6. Validate identifiers and metadata with declared local tools or network when
    available. Record "not externally verified" rather than inventing success.
+
+## Operation order
+
+Keep four states distinct:
+
+1. **Inventory** every in-text marker, bibliography key, context sentence, and
+   initial number.
+2. **Deduplicate** using exact DOI first; otherwise require compatible title,
+   first author, year, and venue. Keep a merge log with matching and conflicting
+   fields.
+3. **Renumber/replace** only after deduplication. For numeric styles, propagate
+   first-appearance order through body text, captions, footnotes, tables, and
+   appendices. For author-year styles, do not apply numeric renumbering.
+4. **Audit the final editable artifact** and bibliography together. Re-run the
+   audit after any subsequent edit.
+
+Never use title similarity alone as proof that two records are the same work.
+Never use DOI syntax validity as proof that metadata or claim support is
+correct.
+
+## Claim support
+
+For each cited assertion, record:
+
+- `marker` and manuscript location;
+- reference key and metadata verification status;
+- evidence source location;
+- support status `direct|partial|background|not_supporting|unverified`;
+- a short supporting quote or the exact reason evidence is unavailable.
+
+The manuscript and reference list must agree after every insertion, deletion,
+reordering, conversion, or deduplication.
 
 ## Outputs
 
@@ -77,6 +125,15 @@ Also emit `manuscript.md`, `references.bib`, and
   citation-claim support must each have an explicit per-item result.
 - Cap duplicate-review and metadata lookup loops. A network/tool failure becomes
   `not_externally_verified`, not an unbounded retry.
+
+## Completion thresholds
+
+- No missing or dangling citation keys/markers.
+- Number sequence is monotonic by first appearance when numeric style applies.
+- Duplicate decisions and metadata conflicts are logged.
+- Final manuscript and final bibliography are audited together.
+- External metadata not checked is marked unverified.
+- Rewritten citation support is not claimed without a cited source span.
 
 Read [references/evidence-contract.md](references/evidence-contract.md) for
 locators and partial statuses.
