@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -252,6 +254,66 @@ def render_preview(pdf_path: Path, preview_path: Path) -> str | None:
     return None
 
 
+
+def file_sha256(path: Path) -> str | None:
+    if not path.exists():
+        return None
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def run_clean_rebuild(source: Path, main_name: str, engine: str, timeout: int) -> dict:
+    """Rebuild a copied source tree from scratch and compare the PDF hash."""
+    ignored = (
+        "*.aux", "*.log", "*.pdf", "*.bbl", "*.blg", "*.fls",
+        "*.fdb_latexmk", "*.out", "*.toc", "*.lof", "*.lot",
+        "*.synctex.gz", "*.xdv", "*.bcf", "*.run.xml",
+    )
+    with tempfile.TemporaryDirectory(prefix="latex-clean-rebuild-") as temporary:
+        project = Path(temporary) / "project"
+        shutil.copytree(source, project, ignore=shutil.ignore_patterns(*ignored, "preview"))
+        commands: list[dict] = []
+        if engine in {"latexmk", "latexmk-xelatex"}:
+            executable = shutil.which("latexmk")
+            if executable:
+                mode = ["-xelatex"] if engine == "latexmk-xelatex" else ["-pdf"]
+                commands.append(
+                    run(
+                        [executable, *mode, "-interaction=nonstopmode", "-halt-on-error", "-file-line-error", main_name],
+                        project,
+                        timeout,
+                    )
+                )
+        else:
+            executable = shutil.which(engine)
+            if executable:
+                common = [executable, "-interaction=nonstopmode", "-halt-on-error", "-file-line-error", main_name]
+                commands.append(run(common, project, timeout))
+                main_path = project / main_name
+                aux = project / f"{main_path.stem}.aux"
+                if commands[-1]["exit_code"] == 0 and aux.exists():
+                    aux_text = aux.read_text(encoding="utf-8", errors="replace")
+                    if "\\bibdata" in aux_text and shutil.which("bibtex"):
+                        commands.append(run(["bibtex", main_path.stem], project, timeout))
+                    if "\\abx@aux@" in aux_text and shutil.which("biber"):
+                        commands.append(run(["biber", main_path.stem], project, timeout))
+                for _ in range(2):
+                    if commands[-1]["exit_code"] != 0:
+                        break
+                    commands.append(run(common, project, timeout))
+        pdf = project / f"{Path(main_name).stem}.pdf"
+        log_path = project / f"{Path(main_name).stem}.log"
+        return {
+            "status": "success" if pdf.exists() and commands and all(command["exit_code"] == 0 for command in commands) else "failed",
+            "pdf_sha256": file_sha256(pdf),
+            "commands": commands,
+            "diagnostics": log_diagnostics(log_path),
+            "clean_output_dir": "temporary_directory_removed_after_check",
+        }
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-dir", required=True)
@@ -345,6 +407,19 @@ def main() -> int:
                 "lualatex_version": tool_version("lualatex"),
             },
             "commands": [],
+            "pdf_sha256": None,
+            "clean_rebuild": {
+                "status": "skipped",
+                "reason": "no supported LaTeX compiler found",
+                "primary_pdf_sha256": None,
+                "pdf_sha256": None,
+                "hash_matches": False,
+            },
+            "environment": {
+                "PATH": os.environ.get("PATH", ""),
+                "SOURCE_DATE_EPOCH": os.environ.get("SOURCE_DATE_EPOCH"),
+                "TEXMFHOME": os.environ.get("TEXMFHOME"),
+            },
         }
         Path(args.out_record).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out_record).write_text(
@@ -425,7 +500,22 @@ def main() -> int:
         "tools": {},
         "text_tail": "",
     }
+    clean_rebuild = (
+        run_clean_rebuild(source, args.main, engine, max(60, min(args.timeout, 180)))
+        if compiled and engine
+        else {"status": "skipped", "reason": "first build did not produce a current PDF"}
+    )
+    primary_pdf_sha256 = file_sha256(pdf_path) if pdf_path.exists() else None
+    clean_pdf_sha256 = clean_rebuild.get("pdf_sha256")
+    clean_hash_matches = bool(primary_pdf_sha256 and clean_pdf_sha256 and primary_pdf_sha256 == clean_pdf_sha256)
+
     warnings: list[str] = []
+    if clean_rebuild.get("status") == "failed":
+        warnings.append("clean_rebuild_failed")
+    elif clean_rebuild.get("status") == "success" and not clean_hash_matches:
+        warnings.append("clean_rebuild_hash_mismatch")
+    if pdf_path.exists() and not rendered_preview:
+        warnings.append("real_preview_unavailable")
     if diagnostics["undefined_citations"]:
         warnings.append("undefined_citations")
     if diagnostics["undefined_references"]:
@@ -493,6 +583,12 @@ def main() -> int:
             "lualatex_version": tool_version("lualatex"),
         },
         "commands": commands,
+        "pdf_sha256": primary_pdf_sha256,
+        "clean_rebuild": {
+            **clean_rebuild,
+            "primary_pdf_sha256": primary_pdf_sha256,
+            "hash_matches": clean_hash_matches,
+        },
         "environment": {
             "PATH": os.environ.get("PATH", ""),
             "SOURCE_DATE_EPOCH": os.environ.get("SOURCE_DATE_EPOCH"),

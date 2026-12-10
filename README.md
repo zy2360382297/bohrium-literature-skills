@@ -36,25 +36,31 @@ inside each `SKILL.md` and its `references/evidence-contract.md`.
 
 ## Quality upgrades in this revision
 
-- Trigger descriptions are separated from workflow summaries for reliable Skill
-  discovery.
-- The PDF extractor preserves block coordinates, detects likely two-column
-  layout, removes repeated page-edge text, exposes cross-page continuation
-  candidates, and segments References/Bibliography entries.
-- Encrypted PDFs, missing text layers, OCR fallback, tables, formulas, captions,
-  image regions, and unreadable pages have explicit status handling.
-- The checker requires both source identity and a page/paragraph locator for
-  evidence-bearing items. Translation rows additionally compare numeric and
-  citation tokens.
-- The citation Skill includes a local BibTeX/manuscript consistency auditor.
-- The graph Skill includes an executable deterministic query runner for node,
-  edge, neighbor, and path queries.
-- The LaTeX Skill records compiler commands, exit codes, the first root error,
-  and a real first-page preview when rendering is available.
-
-The regression suite covers multi-column recovery, cross-page continuation,
-encrypted PDFs, reference extraction, evidence enforcement, translation token
-preservation, citation-key auditing, and graph queries.
+- The shared finalizer preserves every `output_contract` key and writes a
+  contract-safe baseline before optional extraction.
+- PDF evidence keeps page, paragraph/block, quote, reading-order, table,
+  formula, and preview records; missing capabilities are reported rather than
+  fabricated.
+- Translation output tracks glossary terms, protected numbers/citations, and
+  source-to-target paragraph alignment.
+- Structured notes require section anchors, paper-card fields, and explicit
+  unresolved items.
+- Nanopublications use atomic assertions plus quote and locator audits.
+- Knowledge graphs isolate entities by source paper, reject unproven
+  cross-paper aliases, retain conflicts, execute real queries, and render an
+  SVG preview.
+- Citation management performs conservative DOI/title-first-author-year
+  deduplication, citation-key synchronization, first-appearance numeric
+  renumbering, BibTeX/RIS/CSL-JSON export, and final manuscript-bibliography
+  audits.
+- Methods extraction covers workflow, experimental setup, data/splits,
+  baselines/metrics, environment/reproducibility, and limitations/validation,
+  with verbatim locators and conflict reporting.
+- LaTeX builds record compiler diagnostics, clean-rebuild hashes, and a real
+  first-page preview when a renderer is available.
+- The current regression suite passes 37 tests, including end-to-end contract,
+  citation, methods, graph, LaTeX, translation-token, and unsourced-claim
+  checks. These are engineering tests, not formal-case scores.
 
 ## Runtime dependencies
 

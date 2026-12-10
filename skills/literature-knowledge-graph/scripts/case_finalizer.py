@@ -16,6 +16,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
+from xml.sax.saxutils import escape as xml_escape
 
 
 TEXT_SUFFIXES = {
@@ -620,7 +621,7 @@ def profile_translation(
                 {
                     **locator(block),
                     "source_text": text,
-                    "translation": text,
+                    "translation": "",
                     "translation_status": "untranslated",
                     "protected_tokens": {
                         "numbers": NUMBER_RE.findall(text),
@@ -649,10 +650,18 @@ def profile_translation(
     checks = {
         "total_rows": len(rows),
         "translated_rows": sum(
-            1 for row in rows if str(row.get("translation") or "").strip()
+            1
+            for row in rows
+            if str(row.get("translation") or "").strip()
+            and str(row.get("translation_status") or "").lower()
+            not in {"untranslated", "pending"}
         ),
         "untranslated_rows": sum(
-            1 for row in rows if not str(row.get("translation") or "").strip()
+            1
+            for row in rows
+            if not str(row.get("translation") or "").strip()
+            or str(row.get("translation_status") or "").lower()
+            in {"untranslated", "pending"}
         ),
     }
     fields = {
@@ -980,178 +989,366 @@ def profile_nanopublication(
 
 
 def profile_graph(
+    case_path: Path,
     document: dict[str, Any],
     blocks: list[dict[str, Any]],
+    work_dir: Path | None = None,
 ) -> tuple[dict, dict]:
+    """Build an evidence-bound, paper-local graph and execute real queries."""
     nodes: dict[str, dict[str, Any]] = {}
     edges: dict[str, dict[str, Any]] = {}
 
-    def add_node(label: str, kind: str, block: dict[str, Any] | None = None) -> str:
-        key = re.sub(r"\W+", "-", label.lower()).strip("-")[:90] or "node"
-        node_id = f"n-{kind}-{hashlib.sha1(key.encode()).hexdigest()[:10]}"
-        if node_id not in nodes:
-            nodes[node_id] = {
-                "node_id": node_id,
+    def node_id(source_id: str, kind: str, label: str) -> str:
+        signature = f"{source_id}\0{kind}\0{re.sub(r'\s+', ' ', label.casefold()).strip()}"
+        return f"n-{kind}-{hashlib.sha1(signature.encode()).hexdigest()[:12]}"
+
+    def add_node(label: str, kind: str, block: dict[str, Any] | None = None, source_id: str | None = None) -> str:
+        label = norm(label).strip(" ,;:()[]")
+        source_id = str(source_id or (block or {}).get("source_id") or "unknown-source")
+        identifier = node_id(source_id, kind, label)
+        if identifier not in nodes:
+            evidence = locator(block or {})
+            nodes[identifier] = {
+                "node_id": identifier,
                 "label": label[:180],
                 "type": kind,
-                **(locator(block or {})),
+                "source_id": source_id,
+                **evidence,
+                "quote": norm(str((block or {}).get("text") or label))[:500],
+                "evidence_type": "direct" if block else "source_metadata",
             }
-        return node_id
+        return identifier
 
-    for input_row in document.get("inputs", []):
-        paper_node = add_node(
-            str(input_row.get("title_guess") or input_row.get("source_id")),
-            "paper",
-        )
-        nodes[paper_node]["source_id"] = input_row.get("source_id")
-        nodes[paper_node]["locator"] = "source metadata"
-    current_section = "Derived section"
+    inputs = [row for row in document.get("inputs", []) if isinstance(row, dict)]
+    seen_sources = {str(row.get("source_id")) for row in blocks if row.get("source_id")}
+    for source_id in sorted(seen_sources - {str(row.get("source_id")) for row in inputs}):
+        inputs.append({"source_id": source_id, "title_guess": source_id, "path": None, "kind": "source"})
+    paper_nodes: dict[str, str] = {}
+    for input_row in inputs:
+        source_id = str(input_row.get("source_id") or "unknown-source")
+        title = str(input_row.get("title_guess") or input_row.get("title") or source_id)
+        paper_id = node_id(source_id, "paper", title)
+        nodes[paper_id] = {
+            "node_id": paper_id,
+            "label": title[:180],
+            "type": "paper",
+            "source_id": source_id,
+            "path": input_row.get("path"),
+            "kind": input_row.get("kind"),
+            "locator": "source metadata",
+            "quote": title,
+            "evidence_type": "source_metadata",
+        }
+        paper_nodes[source_id] = paper_id
+
+    definition_aliases: list[dict[str, Any]] = []
     for block in blocks:
         if block.get("kind") == "heading":
-            current_section = norm(str(block.get("text") or ""))
-            add_node(current_section, "section", block)
-            continue
+            label = norm(str(block.get("text") or ""))
+            if label:
+                source_id = str(block.get("source_id") or "unknown-source")
+                section_id = add_node(label, "section", block, source_id)
+                paper_id = paper_nodes.get(source_id)
+                if paper_id:
+                    edge_id = "e-" + hashlib.sha1(f"{paper_id}\0contains_section\0{section_id}".encode()).hexdigest()[:12]
+                    edges[edge_id] = {
+                        "edge_id": edge_id,
+                        "source": paper_id,
+                        "relation": "contains_section",
+                        "target": section_id,
+                        "direction": "source_to_target",
+                        "conditions": [],
+                        "source_id": source_id,
+                        "quote": label,
+                        **locator(block),
+                        "evidence_strength": "direct",
+                        "evidence_type": "author_claim",
+                    }
         text = norm(str(block.get("text") or ""))
-        if len(text) < 20:
-            continue
-        entities = []
-        for match in ACRONYM_RE.finditer(text):
-            label = match.group(0)
-            if label not in {"THE", "AND", "FOR", "WITH", "FROM"}:
-                entities.append(label)
         for match in DEFINITION_RE.finditer(text):
-            entities.append(match.group("short"))
-        if not entities:
-            nouns = re.findall(
-                r"\b(?:method|model|dataset|network|algorithm|assay|material|"
-                r"sample|treatment|group|metric|system)\s+[A-Za-z0-9-]{2,30}",
-                text,
-                re.I,
-            )
-            entities.extend(nouns)
-        unique_entities = list(dict.fromkeys(entities))[:6]
-        node_ids = [add_node(label, "entity", block) for label in unique_entities]
-        relation_match = RELATION_RE.search(text)
-        if len(node_ids) >= 2 and relation_match:
-            relation = relation_match.group(1).lower().replace(" ", "_")
-            for left, right in zip(node_ids, node_ids[1:]):
-                edge_id = "e-" + hashlib.sha1(
-                    f"{left}\0{relation}\0{right}\0{block.get('block_id')}".encode()
-                ).hexdigest()[:12]
+            long_label, short_label = match.group("long").strip(), match.group("short").strip()
+            source_id = str(block.get("source_id") or "unknown-source")
+            canonical = add_node(long_label, "entity", block, source_id)
+            alias = add_node(short_label, "entity", block, source_id)
+            nodes[canonical].setdefault("aliases", []).append(short_label)
+            definition_aliases.append({
+                "alias": short_label,
+                "canonical": long_label,
+                "canonical_node_id": canonical,
+                "alias_node_id": alias,
+                "decision": "merge_explicit_definition",
+                "source_id": source_id,
+                "quote": match.group(0),
+                **locator(block),
+            })
+
+    entity_patterns = [
+        ("method", re.compile(r"\b(?:method|approach|algorithm|framework|model|pipeline)\s+(?:named\s+|called\s+)?([A-Z][A-Za-z0-9_.-]{1,40})")),
+        ("dataset", re.compile(r"\b(?:dataset|data set|corpus|benchmark)\s+(?:named\s+|called\s+)?([A-Z][A-Za-z0-9_.-]{1,50})")),
+        ("material", re.compile(r"\b(?:material|sample|compound|alloy|protein|cell line|reagent)\s+(?:named\s+|called\s+)?([A-Z][A-Za-z0-9_.-]{1,50})")),
+        ("metric", re.compile(r"\b(accuracy|precision|recall|F1|AUC|ROC-AUC|RMSE|MAE|MSE|BLEU|ROUGE)\b", re.I)),
+    ]
+    relation_pattern = re.compile(
+        r"\b(uses?|used|requires?|evaluates?\s+on|evaluated\s+on|trained\s+on|trained\s+with|"
+        r"compared\s+(?:with|to)|outperforms?|improves?|reduces?|increases?|achieves?|reports?|"
+        r"supports?|contradicts?|correlates?\s+with|associated\s+with)\b",
+        re.I,
+    )
+    conditions_re = re.compile(r"\b(?:at|under|for|in|with|when|after|before|compared\s+with|relative\s+to)\s+[^,.;]{1,120}", re.I)
+    for block in blocks:
+        text = norm(str(block.get("text") or ""))
+        if len(text) < 20 or block.get("kind") not in {"paragraph", "abstract", "caption", "footnote"}:
+            continue
+        source_id = str(block.get("source_id") or "unknown-source")
+        mentions: list[tuple[int, str, str]] = []
+        for kind, pattern in entity_patterns:
+            for match in pattern.finditer(text):
+                label = match.group(1).strip()
+                if len(label) < 2 or label.casefold() in {"the", "this", "that", "our"}:
+                    continue
+                identifier = add_node(label, kind, block, source_id)
+                mentions.append((match.start(), identifier, label))
+        for definition in DEFINITION_RE.finditer(text):
+            for label in (definition.group("long"), definition.group("short")):
+                identifier = add_node(label.strip(), "entity", block, source_id)
+                mentions.append((definition.start(), identifier, label.strip()))
+        if not mentions:
+            acronyms = [m.group(0) for m in ACRONYM_RE.finditer(text) if m.group(0) not in {"THE", "AND", "FOR", "WITH", "FROM", "THIS", "THAT"}]
+            for label in list(dict.fromkeys(acronyms))[:4]:
+                identifier = add_node(label, "entity", block, source_id)
+                mentions.append((text.find(label), identifier, label))
+        mentions = sorted({(position, identifier, label) for position, identifier, label in mentions}, key=lambda row: (row[0], row[1]))
+        relation_match = relation_pattern.search(text)
+        if relation_match and len(mentions) >= 2:
+            before = [row for row in mentions if row[0] < relation_match.start()]
+            after = [row for row in mentions if row[0] >= relation_match.end()]
+            if before and after:
+                left = before[-1][1]
+                right = after[0][1]
+                raw_relation = re.sub(r"\s+", "_", relation_match.group(1).casefold())
+                relation = {
+                    "used": "uses", "requires": "requires", "evaluates_on": "evaluated_on",
+                    "trained_on": "trained_on", "trained_with": "trained_with",
+                    "compared_to": "compared_with", "compared_with": "compared_with",
+                    "outperforms": "outperforms", "improves": "improves", "reduces": "reduces",
+                    "increases": "increases", "achieves": "achieves", "reports": "reports",
+                    "supports": "supports", "contradicts": "contradicts",
+                }.get(raw_relation, raw_relation)
+                edge_id = "e-" + hashlib.sha1(f"{left}\0{relation}\0{right}\0{block.get('block_id')}".encode()).hexdigest()[:12]
                 edges[edge_id] = {
                     "edge_id": edge_id,
                     "source": left,
                     "relation": relation,
                     "target": right,
+                    "direction": "source_to_target",
+                    "conditions": list(dict.fromkeys(match.group(0).strip() for match in conditions_re.finditer(text)))[:6],
+                    "source_id": source_id,
                     "quote": text[:500],
                     **locator(block),
+                    "evidence_strength": "direct",
+                    "evidence_type": "author_claim",
                 }
-    if not edges:
-        paper_nodes = [
-            node for node in nodes.values() if node.get("type") == "paper"
-        ]
-        section_nodes = [
-            node for node in nodes.values() if node.get("type") == "section"
-        ]
-        if paper_nodes and section_nodes:
-            paper_id = paper_nodes[0]["node_id"]
-            for section in section_nodes:
-                edge_id = "e-" + hashlib.sha1(
-                    f"{paper_id}\0contains_section\0{section['node_id']}".encode()
-                ).hexdigest()[:12]
-                edges[edge_id] = {
-                    "edge_id": edge_id,
-                    "source": paper_id,
-                    "relation": "contains_section",
-                    "target": section["node_id"],
-                    "source_id": section.get("source_id"),
-                    "page": section.get("page"),
-                    "paragraph_id": section.get("paragraph_id"),
-                    "block_id": section.get("block_id"),
-                    "locator": section.get("locator"),
-                    "quote": section.get("label"),
-                }
+            elif before or after:
+                entity_id = (before or after)[-1][1]
+                paper_id = paper_nodes.get(source_id)
+                if paper_id:
+                    edge_id = "e-" + hashlib.sha1(f"{paper_id}\0mentions\0{entity_id}\0{block.get('block_id')}".encode()).hexdigest()[:12]
+                    edges[edge_id] = {
+                        "edge_id": edge_id, "source": paper_id, "relation": "mentions", "target": entity_id,
+                        "direction": "source_to_target", "conditions": list(dict.fromkeys(match.group(0).strip() for match in conditions_re.finditer(text)))[:6],
+                        "source_id": source_id, "quote": text[:500], **locator(block), "evidence_strength": "direct", "evidence_type": "author_claim",
+                    }
+
+    label_groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for node in nodes.values():
+        if node.get("type") != "paper":
+            label_groups[re.sub(r"\W+", " ", str(node.get("label") or "").casefold()).strip()].append(node)
+    rejected_aliases: list[dict[str, Any]] = []
+    conflicts: list[dict[str, Any]] = []
+    for label, rows in label_groups.items():
+        sources = {str(row.get("source_id")) for row in rows}
+        if label and len(sources) > 1:
+            rejected_aliases.append({
+                "alias": label,
+                "candidate_node_ids": [row["node_id"] for row in rows],
+                "source_ids": sorted(sources),
+                "decision": "keep_separate_unless_identity_is_explicit",
+                "reason": "Same surface label across independent papers does not establish the same physical sample, dataset, model instance, or condition.",
+            })
+            values = []
+            for row in rows:
+                quote = str(row.get("quote") or "")
+                for number in NUMBER_RE.findall(quote):
+                    values.append({"value": number, "source_id": row.get("source_id"), "node_id": row.get("node_id"), "quote": quote})
+            distinct = {(str(item["source_id"]), str(item["value"])) for item in values}
+            if len({item["value"] for item in values}) > 1 and len({item["source_id"] for item in values}) > 1:
+                conflicts.append({"subject": label, "values": values, "decision": "preserve_conflict_do_not_average"})
+    for block in blocks:
+        text = norm(str(block.get("text") or ""))
+        if re.search(
+            r"\bhowever\b|\bcontradict|\bin contrast\b|\bwhereas\b|"
+            "但是|然而|相反|矛盾",
+            text,
+            re.I,
+        ):
+            conflicts.append({"source_id": block.get("source_id"), "quote": text[:500], **locator(block), "decision": "preserve_reported_conflict"})
+
+    alias_decisions = definition_aliases + rejected_aliases
     node_list = list(nodes.values())
     edge_list = list(edges.values())
-    neighbors = defaultdict(list)
-    for edge in edge_list:
-        neighbors[edge["source"]].append(edge["target"])
-        neighbors[edge["target"]].append(edge["source"])
-    representative = next(
-        (node for node in node_list if node.get("source_id")),
-        node_list[0] if node_list else {},
-    )
-    query_locator = locator(representative)
-    queries = [
-        {
-            "query_id": "q-node-types",
-            "kind": "count_by_type",
-            "status": "success",
-            "result": dict(Counter(node["type"] for node in node_list)),
-            **query_locator,
-        },
-        {
-            "query_id": "q-neighbors",
-            "kind": "neighbors",
-            "node_id": node_list[0]["node_id"] if node_list else None,
-            "status": "success" if node_list else "no_result",
-            "result": sorted(neighbors.get(node_list[0]["node_id"], [])) if node_list else [],
-            **query_locator,
-        },
-        {
-            "query_id": "q-isolated",
-            "kind": "isolated_nodes",
-            "status": "success",
-            "result": [
-                node["node_id"] for node in node_list if not neighbors.get(node["node_id"])
-            ],
-            **query_locator,
-        },
-        {
-            "query_id": "q-stats",
-            "kind": "graph_stats",
-            "status": "success",
-            "result": {"nodes": len(node_list), "edges": len(edge_list)},
-            **query_locator,
-        },
+    graph = {"nodes": node_list, "edges": edge_list}
+    work = Path(work_dir or "/app/work").resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    graph_path = work / "knowledge-graph.json"
+    write_json(graph_path, graph)
+    write_jsonl(work / "nodes.jsonl", node_list)
+    write_jsonl(work / "edges.jsonl", edge_list)
+
+    paper_candidates = [node for node in node_list if node.get("type") == "paper"]
+    primary_paper = max(paper_candidates, key=lambda node: sum(1 for edge in edge_list if edge.get("source") == node["node_id"] or edge.get("target") == node["node_id"]), default=None)
+    relation_counts = Counter(str(edge.get("relation")) for edge in edge_list)
+    preferred_relation = relation_counts.most_common(1)[0][0] if relation_counts else "contains_section"
+    query_specs = [
+        {"query_id": "q-paper-nodes", "kind": "find_nodes", "where": {"type": "paper"}},
+        {"query_id": "q-relation-edges", "kind": "find_edges", "where": {"relation": preferred_relation}},
+        {"query_id": "q-primary-neighbors", "kind": "neighbors", "node_id": primary_paper["node_id"] if primary_paper else "", "direction": "both"},
+        {"query_id": "q-method-nodes", "kind": "find_nodes", "where": {"type": "method"}},
     ]
-    alias_decisions = [
-        {
-            "alias": match.group("short"),
-            "canonical": match.group("long"),
-            "decision": "merge_explicit_definition",
-            "quote": match.group(0),
-            **locator(block),
+    query_locator = locator(primary_paper or (node_list[0] if node_list else (edge_list[0] if edge_list else {})))
+    for query_spec in query_specs:
+        query_spec.update(query_locator)
+    queries_input = work / "graph-query-input.json"
+    queries_output = work / "graph-query-results.json"
+    write_json(queries_input, query_specs)
+    def query_evidence(item: dict[str, Any]) -> dict[str, Any]:
+        return {
+            key: item[key]
+            for key in ("source_id", "paragraph_id", "page", "block_id", "quote", "locator")
+            if key in item
         }
-        for block in blocks
-        for match in DEFINITION_RE.finditer(str(block.get("text") or ""))
-    ]
+
+    def query_matches(item: dict[str, Any], filters: dict[str, Any]) -> bool:
+        for key, expected in filters.items():
+            actual = item.get(key)
+            if isinstance(expected, list):
+                if actual not in expected:
+                    return False
+            elif isinstance(expected, str) and key in {"label", "name", "text"}:
+                if expected.casefold() not in str(actual or "").casefold():
+                    return False
+            elif actual != expected:
+                return False
+        return True
+
+    def run_local_query(spec: dict[str, Any]) -> dict[str, Any]:
+        kind = spec.get("kind")
+        query_evidence_locator = locator(primary_paper or (node_list[0] if node_list else (edge_list[0] if edge_list else {})))
+        base = {"query_id": spec.get("query_id"), "kind": kind, "query": spec, **query_evidence_locator}
+        if kind == "find_nodes":
+            found = [node for node in node_list if query_matches(node, spec.get("where", {}))]
+            return {**base, "status": "success", "nodes": found, "edges": [], "evidence": [query_evidence(row) for row in found]}
+        if kind == "find_edges":
+            found = [edge for edge in edge_list if query_matches(edge, spec.get("where", {}))]
+            return {**base, "status": "success", "nodes": [], "edges": found, "evidence": [query_evidence(row) for row in found]}
+        if kind == "neighbors":
+            node_key = str(spec.get("node_id") or "")
+            known = {str(node.get("node_id")) for node in node_list}
+            if node_key not in known:
+                return {**base, "status": "unable", "error": "unknown_node", "nodes": [], "edges": [], "evidence": []}
+            direction = spec.get("direction", "both")
+            relation = spec.get("relation")
+            found = []
+            neighbor_ids: set[str] = set()
+            for edge in edge_list:
+                if relation and edge.get("relation") != relation:
+                    continue
+                if direction in {"out", "both"} and edge.get("source") == node_key:
+                    found.append(edge)
+                    neighbor_ids.add(str(edge.get("target")))
+                if direction in {"in", "both"} and edge.get("target") == node_key:
+                    found.append(edge)
+                    neighbor_ids.add(str(edge.get("source")))
+            found_nodes = [node for node in node_list if str(node.get("node_id")) in neighbor_ids]
+            return {**base, "status": "success", "nodes": found_nodes, "edges": found, "evidence": [query_evidence(row) for row in found]}
+        return {**base, "status": "no_result", "nodes": [], "edges": [], "evidence": [], "note": "query kind not applicable to baseline graph"}
+
+    query_script = Path(__file__).with_name("query_graph.py")
+    if query_script.exists():
+        subprocess.run([sys.executable, str(query_script), "--graph", str(graph_path), "--queries", str(queries_input), "--out", str(queries_output)], capture_output=True, text=True, timeout=120, check=False)
+    query_payload = load_json(queries_output, {}) or {}
+    queries = query_payload.get("results", []) if isinstance(query_payload, dict) else []
+    if not queries:
+        queries = [run_local_query(spec) for spec in query_specs]
+        write_json(
+            queries_output,
+            {
+                "status": "success" if all(row.get("status") in {"success", "no_result"} for row in queries) else "partial",
+                "query_count": len(queries),
+                "results": queries,
+                "execution": "in_process_fallback",
+            },
+        )
+
+    render_script = Path(__file__).with_name("render_graph.py")
+    svg_path = work / "knowledge-graph.svg"
+    if render_script.exists():
+        subprocess.run([sys.executable, str(render_script), "--graph", str(graph_path), "--out", str(svg_path)], capture_output=True, text=True, timeout=60, check=False)
+    if not svg_path.exists():
+        width = max(720, 260 * min(3, len(node_list)))
+        height = max(260, 70 * max(1, len(node_list)) + 80)
+        positions = {
+            node["node_id"]: (90 + (index % 3) * 260, 80 + (index // 3) * 90)
+            for index, node in enumerate(node_list)
+        }
+        lines = [
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
+            '<rect width="100%" height="100%" fill="#ffffff"/>',
+            '<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="#4b5563"/></marker></defs>',
+        ]
+        for edge in edge_list:
+            if edge.get("source") not in positions or edge.get("target") not in positions:
+                continue
+            x1, y1 = positions[edge["source"]]
+            x2, y2 = positions[edge["target"]]
+            lines.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="#4b5563" stroke-width="1.5" marker-end="url(#arrow)"/>')
+            lines.append(f'<text x="{(x1+x2)/2}" y="{(y1+y2)/2-6}" font-size="11" fill="#374151" text-anchor="middle">{xml_escape(str(edge.get("relation") or ""))}</text>')
+        for node in node_list:
+            x, y = positions[node["node_id"]]
+            color = {"paper": "#dbeafe", "section": "#fef3c7", "entity": "#dcfce7", "method": "#fce7f3"}.get(str(node.get("type")), "#f3f4f6")
+            lines.append(f'<circle cx="{x}" cy="{y}" r="12" fill="{color}" stroke="#374151"/>')
+            lines.append(f'<text x="{x+17}" y="{y+4}" font-size="12" fill="#111827">{xml_escape(str(node.get("label") or node.get("node_id"))[:42])}</text>')
+        lines.append('</svg>')
+        svg_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
     fields = {
         "nodes": node_list,
         "edges": edge_list,
         "queries": queries,
         "alias_decisions": alias_decisions,
-        "aliases": alias_decisions,
-        "conflicts": [],
+        "aliases": definition_aliases,
+        "conflicts": conflicts,
         "sources": base_sources(document),
+        "graph_quality": {
+            "dangling_edges": [edge.get("edge_id") for edge in edge_list if edge.get("source") not in nodes or edge.get("target") not in nodes],
+            "nodes_without_locator": [node.get("node_id") for node in node_list if node.get("type") != "paper" and not any(node.get(key) for key in ("paragraph_id", "block_id", "page", "locator"))],
+            "edges_without_locator": [edge.get("edge_id") for edge in edge_list if not any(edge.get(key) for key in ("paragraph_id", "block_id", "page", "locator"))],
+            "query_count": len(queries),
+            "executed_query_count": sum(1 for row in queries if row.get("status") in {"success", "no_result"}),
+        },
+        "preview_files": [str(svg_path)] if svg_path.exists() else [],
     }
     artifacts = {
-        "knowledge-graph.json": {"nodes": node_list, "edges": edge_list},
+        "knowledge-graph.json": graph,
+        "nodes.jsonl": node_list,
+        "edges.jsonl": edge_list,
         "graph-queries.json": queries,
-        "graph-stats.json": {
-            "nodes": len(node_list),
-            "edges": len(edge_list),
-            "node_types": dict(Counter(node["type"] for node in node_list)),
-        },
-        "graph_check.json": {
-            "dangling_edges": [
-                edge for edge in edge_list
-                if edge["source"] not in nodes or edge["target"] not in nodes
-            ]
-        },
+        "alias-decisions.json": alias_decisions,
+        "conflicts.json": conflicts,
+        "graph-stats.json": {"nodes": len(node_list), "edges": len(edge_list), "node_types": dict(Counter(node["type"] for node in node_list))},
+        "graph_check.json": fields["graph_quality"],
+        "knowledge-graph.svg": read_text(svg_path) if svg_path.exists() else "",
     }
     return fields, artifacts
-
 
 def profile_polish(
     blocks: list[dict[str, Any]],
@@ -1206,6 +1403,7 @@ def profile_polish(
 
 
 def profile_citation(case_path: Path) -> tuple[dict, dict]:
+    """Synchronize deduplication, numbering, and the final manuscript audit."""
     files = discover_text_files(case_path)
     manuscripts = [
         path for path in files
@@ -1217,172 +1415,226 @@ def profile_citation(case_path: Path) -> tuple[dict, dict]:
         if path.suffix.lower() in {".bib", ".ris", ".csl"}
         or (path.suffix.lower() == ".json" and "reference" in path.name.lower())
     ]
-    out = Path("/app/work/citation-audit.json")
+    work = Path("/app/work")
+    work.mkdir(parents=True, exist_ok=True)
+    toolkit = Path(__file__).with_name("citation_toolkit.py")
     audit_script = Path(__file__).with_name("audit_citations.py")
-    audit = {}
-    if manuscripts and audit_script.exists():
+
+    manuscript_texts = [(path, read_text(path)) for path in manuscripts]
+    combined_text = "\n\n".join(text for _, text in manuscript_texts)
+    suffix = manuscripts[0].suffix if manuscripts else ".md"
+    stage_manuscript = work / ("citation-stage" + suffix)
+    final_manuscript_path = work / ("citation-final" + suffix)
+    stage_manuscript.write_text(combined_text, encoding="utf-8", newline="\n")
+
+    combined_bib_text = "\n\n".join(
+        read_text(path) for path in bibs if path.suffix.lower() == ".bib"
+    )
+    stage_bib = work / "citation-stage.bib"
+    stage_bib.write_text(combined_bib_text, encoding="utf-8", newline="\n")
+    final_bib = work / "citation-final.bib"
+    deduped_manuscript = work / ("citation-deduped" + suffix)
+    deduped_bib = work / "citation-deduped.bib"
+    dedupe_report_path = work / "citation-dedupe.json"
+    renumber_report_path = work / "citation-renumber.json"
+
+    dedupe_report: dict[str, Any] = {
+        "status": "not_performed",
+        "reason": "No manuscript/library pair was available.",
+    }
+    renumber_report: dict[str, Any] = {
+        "renumbering_performed": False,
+        "reason": "No numeric-citation renumbering was required or possible.",
+        "changes": [],
+    }
+    if manuscripts and bibs and toolkit.exists():
+        dedupe_command = [
+            sys.executable, str(toolkit), "dedupe",
+            "--library", str(stage_bib),
+            "--manuscript", str(stage_manuscript),
+            "--manuscript-out", str(deduped_manuscript),
+            "--out", str(deduped_bib),
+            "--report", str(dedupe_report_path),
+        ]
+        subprocess.run(dedupe_command, capture_output=True, text=True, timeout=120, check=False)
+        dedupe_report = load_json(dedupe_report_path, dedupe_report) or dedupe_report
+        if deduped_manuscript.exists() and deduped_bib.exists():
+            renumber_command = [
+                sys.executable, str(toolkit), "renumber",
+                "--library", str(deduped_bib),
+                "--manuscript", str(deduped_manuscript),
+                "--manuscript-out", str(final_manuscript_path),
+                "--library-out", str(final_bib),
+                "--report", str(renumber_report_path),
+            ]
+            subprocess.run(renumber_command, capture_output=True, text=True, timeout=120, check=False)
+            renumber_report = load_json(renumber_report_path, renumber_report) or renumber_report
+            for fmt, extension in (("ris", "ris"), ("json", "json")):
+                subprocess.run(
+                    [
+                        sys.executable, str(toolkit), "export",
+                        "--library", str(final_bib), "--format", fmt,
+                        "--out", str(work / f"citation-final.{extension}"),
+                    ],
+                    capture_output=True, text=True, timeout=60, check=False,
+                )
+    if not final_manuscript_path.exists():
+        final_manuscript_path.write_text(combined_text, encoding="utf-8", newline="\n")
+    if not final_bib.exists():
+        final_bib.write_text(combined_bib_text, encoding="utf-8", newline="\n")
+
+    audit: dict[str, Any] = {}
+    final_audit_path = work / "citation-audit-final.json"
+    if toolkit.exists() and final_manuscript_path.exists() and final_bib.exists():
+        subprocess.run(
+            [
+                sys.executable, str(toolkit), "audit",
+                "--manuscript", str(final_manuscript_path),
+                "--library", str(final_bib),
+                "--out", str(final_audit_path),
+            ],
+            capture_output=True, text=True, timeout=120, check=False,
+        )
+        audit = load_json(final_audit_path, {}) or {}
+    elif manuscripts and audit_script.exists():
         command = [sys.executable, str(audit_script)]
         for path in manuscripts:
             command.extend(["--manuscript", str(path)])
         for path in bibs:
             command.extend(["--bib", str(path)])
-        command.extend(["--out", str(out)])
+        command.extend(["--out", str(final_audit_path)])
         subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
-        audit = load_json(out, {}) or {}
+        audit = load_json(final_audit_path, {}) or {}
+
+    final_text = read_text(final_manuscript_path) if final_manuscript_path.exists() else combined_text
     contexts = audit.get("citation_contexts", [])
     entries = audit.get("entries", [])
-    manuscript_texts = [(path, read_text(path)) for path in manuscripts]
-    manuscript_spans = []
-    cursor = 0
-    for path, text in manuscript_texts:
-        manuscript_spans.append((cursor, cursor + len(text), path, text))
-        cursor += len(text) + 2
-
-    def locate_offset(offset: int) -> tuple[Path | None, int, int]:
-        for start, end, path, text in manuscript_spans:
-            if start <= offset < end:
-                local = max(0, offset - start)
-                line = text[:local].count("\n") + 1
-                column = local - text.rfind("\n", 0, local)
-                return path, line, column
-        return None, 0, 0
-
     citation_map = []
     for index, context in enumerate(contexts, start=1):
-        path, line, column = locate_offset(int(context.get("offset") or 0))
-        local_keys = [
-            str(key)
-            for key in context.get("keys", [])
-            if not str(key).startswith("numeric:")
-        ]
-        entry_keys = {
-            str(entry.get("key"))
-            for entry in entries
-            if isinstance(entry, dict)
-        }
-        missing = [key for key in local_keys if key not in entry_keys]
+        offset = int(context.get("offset") or 0)
+        line = final_text[: max(0, offset)].count("\n") + 1
+        keys = [str(key) for key in context.get("keys", [])]
+        textual = [key for key in keys if not key.startswith("numeric:")]
+        entry_keys = {str(entry.get("key")) for entry in entries}
+        missing = [key for key in textual if key not in entry_keys]
         citation_map.append(
             {
                 "citation_id": f"cite-{index:04d}",
                 "marker": context.get("citation"),
-                "keys": context.get("keys", []),
+                "keys": keys,
                 "claim": context.get("sentence"),
-                "source_id": (
-                    "file-" + hashlib.sha1(str(path).encode()).hexdigest()[:10]
-                    if path
-                    else None
-                ),
-                "line": line or None,
-                "column": column or None,
-                "locator": (
-                    f"{safe_path_name(path)}:line {line}, column {column}"
-                    if path
-                    else "citation context"
-                ),
+                "source_id": "manuscript-final",
+                "locator": f"{safe_path_name(final_manuscript_path)}:line {line}",
+                "line": line,
                 "quote": context.get("sentence"),
                 "support": (
                     "missing_local_reference"
                     if missing
-                    else "local_key_match_requires_claim_review"
+                    else "local_reference_matched_claim_review_pending"
                 ),
                 "missing_keys": missing,
             }
         )
+
     references = [
         {
             "key": entry.get("key"),
             "type": entry.get("type"),
             "fields": entry.get("fields", {}),
-            "source_id": "file-" + hashlib.sha1(
-                str(bibs[0]).encode() if bibs else b"bibliography"
-            ).hexdigest()[:10],
-            "locator": f"bibliography entry {index}",
-            "metadata_status": entry.get("metadata_status"),
+            "locator": f"final bibliography entry {index}",
+            "metadata_status": entry.get("metadata_status", "local_record_only"),
         }
         for index, entry in enumerate(entries, start=1)
     ]
+    sources = [
+        {
+            "source_id": "file-" + hashlib.sha1(str(path).encode()).hexdigest()[:10],
+            "path": safe_path_name(path),
+            "sha256": sha256(path),
+            "kind": path.suffix.lstrip("."),
+        }
+        for path in manuscripts + bibs
+    ]
+    sources.extend(
+        [
+            {
+                "source_id": "manuscript-final",
+                "path": safe_path_name(final_manuscript_path),
+                "sha256": sha256(final_manuscript_path),
+                "kind": final_manuscript_path.suffix.lstrip("."),
+            },
+            {
+                "source_id": "bibliography-final",
+                "path": safe_path_name(final_bib),
+                "sha256": sha256(final_bib) if final_bib.exists() else None,
+                "kind": "bib",
+            },
+        ]
+    )
+    claim_support = [
+        {
+            "citation_id": row["citation_id"],
+            "claim": row["claim"],
+            "marker": row["marker"],
+            "locator": row["locator"],
+            "support": row["support"],
+            "reason": "Local metadata mapping is verified; claim-to-source semantic support requires reading the cited source.",
+        }
+        for row in citation_map
+    ]
     fields = {
-        "revised_manuscript": "\n\n".join(text for _, text in manuscript_texts),
+        "revised_manuscript": final_text,
         "references": references,
         "citation_map": citation_map,
-        "duplicates": audit.get("duplicate_candidates", []),
+        "assertion_citation_map": citation_map,
+        "duplicates": dedupe_report.get("decisions", []),
+        "dedupe_report": dedupe_report,
+        "renumber_report": renumber_report,
         "metadata_checks": [
             {
                 "scope": "local_files_only",
-                "external_metadata_verification": audit.get(
-                    "external_metadata_verification", "not_performed"
-                ),
+                "external_metadata_verification": audit.get("external_metadata_verification", "not_performed"),
                 "missing_keys": audit.get("missing_keys", []),
                 "uncited_keys": audit.get("uncited_keys", []),
-                "manuscripts": [
-                    {
-                        "path": safe_path_name(path),
-                        "sha256": sha256(path),
-                        "lines": len(text.splitlines()),
-                    }
-                    for path, text in manuscript_texts
-                ],
+                "final_manuscript_sha256": sha256(final_manuscript_path) if final_manuscript_path.exists() else None,
+                "final_bibliography_sha256": sha256(final_bib) if final_bib.exists() else None,
             }
         ],
-        "claim_support_checks": [
-            {
-                "citation_id": row["citation_id"],
-                "claim": row["claim"],
-                "marker": row["marker"],
-                "source_id": row.get("source_id"),
-                "line": row.get("line"),
-                "locator": row.get("locator"),
-                "support": row["support"],
-                "reason": "Local citation context extracted; source-claim fit requires review.",
-            }
-            for row in citation_map
-        ],
+        "claim_support_checks": claim_support,
         "citation_audit": audit,
+        "final_joint_audit": {
+            "status": audit.get("status", "not_available"),
+            "missing_keys": audit.get("missing_keys", []),
+            "duplicate_candidates_remaining": audit.get("duplicate_candidates", []),
+            "manuscript_and_bibliography_audited_together": bool(audit),
+        },
         "unresolved": {
             "missing_keys": audit.get("missing_keys", []),
-            "missing_files": audit.get("missing_files", []),
-            "claims_requiring_source_review": [
-                row["citation_id"]
-                for row in citation_map
-                if row["support"] != "local_key_match_requires_claim_review"
-            ],
+            "claims_requiring_source_review": [row["citation_id"] for row in citation_map if row["support"] != "local_reference_matched_claim_review_pending"],
+            "external_metadata_unverified": True,
         },
-        "assertion_citation_map": citation_map,
-        "sources": [
-            {
-                "source_id": "file-" + hashlib.sha1(str(path).encode()).hexdigest()[:10],
-                "path": safe_path_name(path),
-                "sha256": sha256(path),
-                "kind": path.suffix.lstrip("."),
-            }
-            for path in manuscripts + bibs
-        ],
+        "sources": sources,
     }
+    ris_path = work / "citation-final.ris"
+    json_path = work / "citation-final.json"
     artifacts = {
-        "manuscript-cited.md": "\n\n".join(
-            text for _, text in manuscript_texts
-        ),
-        "references.bib": "\n\n".join(
-            read_text(path) for path in bibs
-            if path.suffix.lower() == ".bib"
-        ),
-        "citations.json": {
-            "citation_map": citation_map,
-            "audit": audit,
-        },
-        "renumber-diff.json": {
-            "renumbering_performed": False,
-            "reason": "No task-authorized reorder instruction was supplied at baseline.",
-        },
+        f"revised-manuscript{final_manuscript_path.suffix}": final_text,
+        "references.bib": read_text(final_bib) if final_bib.exists() else combined_bib_text,
+        "references.ris": read_text(ris_path) if ris_path.exists() else "",
+        "references.json": read_text(json_path) if json_path.exists() else "",
+        "citation-audit-final.json": audit,
+        "citations.json": {"citation_map": citation_map, "audit": audit},
+        "renumber-diff.json": renumber_report,
         "merge-log.md": "\n".join(
-            f"- {row.get('candidate_group')}: {', '.join(row.get('keys', []))}"
-            for row in audit.get("duplicate_candidates", [])
-        ),
-        "claim-support.json": fields["claim_support_checks"],
+            f"- {row.get('canonical_key')}: {', '.join(str(key) for key in row.get('merged_keys', []))} "
+            f"(basis={row.get('basis')}; conflicts={len(row.get('conflicts', []))})"
+            for row in dedupe_report.get("decisions", [])
+        ) or "- No merge was required or no compatible metadata pair was found.",
+        "claim-support.json": claim_support,
         "assertion_citation_map.json": citation_map,
+        "final-joint-audit.json": fields["final_joint_audit"],
     }
     return fields, artifacts
-
 
 def profile_related(
     document: dict[str, Any],
@@ -1600,22 +1852,36 @@ def profile_methods(
     case_path: Path,
     document: dict[str, Any],
     blocks: list[dict[str, Any]],
+    work_dir: Path | None = None,
 ) -> tuple[dict, dict]:
-    out = Path("/app/work/methods-inventory.json")
+    work = Path(work_dir or "/app/work").resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    out = work / "methods-inventory.json"
+    blocks_path = work / "methods-evidence-blocks.jsonl"
+    write_jsonl(blocks_path, blocks)
     script = Path(__file__).with_name("inventory_methods.py")
-    inventory = {}
+    inventory: dict[str, Any] = {}
     if script.exists():
         subprocess.run(
-            [sys.executable, str(script), "--case", str(case_path), "--out", str(out)],
+            [
+                sys.executable,
+                str(script),
+                "--case",
+                str(case_path),
+                "--blocks",
+                str(blocks_path),
+                "--out",
+                str(out),
+            ],
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=180,
             check=False,
         )
         inventory = load_json(out, {}) or {}
-    parameters = inventory.get("parameters", [])
+
     parameter_table = []
-    for index, row in enumerate(parameters, start=1):
+    for index, row in enumerate(inventory.get("parameters", []), start=1):
         source_path = Path(str(row.get("source") or ""))
         parameter_table.append(
             {
@@ -1623,15 +1889,15 @@ def profile_methods(
                 "name": row.get("name"),
                 "value": row.get("value"),
                 "unit": row.get("unit"),
-                "source_id": f"file-{hashlib.sha1(str(source_path).encode()).hexdigest()[:10]}",
-                "locator": row.get("locator"),
+                "source_id": "file-" + hashlib.sha1(str(source_path).encode()).hexdigest()[:10],
                 "source_file": safe_path_name(source_path),
+                "locator": row.get("locator"),
+                "source_quote": row.get("source_quote"),
+                "verification": row.get("verification", "exact_source_substring"),
+                "status": "verified",
             }
         )
-    commands = inventory.get("commands", [])
-    missing = inventory.get("missing_information", [])
     if not parameter_table:
-        missing = list(missing) + ["No explicit parameter assignment or command flag was found."]
         first = blocks[0] if blocks else {}
         parameter_table = [
             {
@@ -1639,109 +1905,127 @@ def profile_methods(
                 "name": "not_reported",
                 "value": None,
                 "unit": None,
-                "source_id": first.get("source_id"),
-                "page": first.get("page"),
-                "paragraph_id": first.get("paragraph_id"),
-                "block_id": first.get("block_id"),
+                **locator(first),
                 "locator": "no explicit parameter declaration in supplied materials",
-                "status": "not_reported",
+                "source_quote": "",
+                "status": "needs_confirm",
             }
         ]
-    methods_text = "\n\n".join(
-        [
-            "# Methods and Experiments",
-            "## Experimental design\n\n" + (
-                "\n".join(
-                    f"- {row['text']} ({row.get('source_id')}, "
-                    f"page {row.get('page')}, block {row.get('block_id')})"
-                    for row in sentence_rows(blocks, limit=20)
-                    if any(
-                        cue in row["text"].lower()
-                        for cue in ("method", "experiment", "train", "evaluate", "test")
-                    )
-                )
-                or "No explicit experimental-design statement was found."
-            ),
-            "## Materials and workflow\n\n" + "\n".join(
-                f"- `{row.get('command')}` ({row.get('locator')})"
-                for row in commands[:20]
-            ),
-            "## Parameters\n\n" + "\n".join(
-                f"- `{row['name']}` = `{row['value']}` ({row['locator']})"
-                for row in parameter_table[:100]
-            ),
-            "## Missing information\n\n" + "\n".join(f"- {item}" for item in missing),
-        ]
-    )
-    first = blocks[0] if blocks else {}
-    reproducibility_locator = locator(first)
-    environment_parameters = [
-        row
-        for row in parameter_table
-        if any(
-            token in str(row.get("name") or "").lower()
-            for token in (
-                "seed", "gpu", "cpu", "memory", "python", "cuda", "torch",
-                "tensorflow", "jax", "version", "precision", "thread",
-            )
-        )
-    ]
-    dataset_parameters = [
-        row
-        for row in parameter_table
-        if any(
-            token in str(row.get("name") or "").lower()
-            for token in ("dataset", "split", "fold", "train", "valid", "test")
-        )
-    ]
+    sections = inventory.get("method_sections", {})
+    commands = inventory.get("commands", [])
     method_steps = [
         {
             "step_id": f"step-{index:03d}",
             "step": row.get("command"),
-            "source_id": "file-" + hashlib.sha1(
-                str(row.get("source") or "").encode()
-            ).hexdigest()[:10],
+            "source_id": "file-" + hashlib.sha1(str(row.get("source") or "").encode()).hexdigest()[:10],
             "locator": row.get("locator"),
             "source_file": safe_path_name(Path(str(row.get("source") or ""))),
         }
         for index, row in enumerate(commands[:50], start=1)
     ]
+    if not method_steps:
+        method_steps = [
+            {
+                "step_id": f"step-{index:03d}",
+                "step": row.get("text"),
+                "source_id": "file-" + hashlib.sha1(str(row.get("source") or "").encode()).hexdigest()[:10],
+                "locator": row.get("locator"),
+                "source_quote": row.get("source_quote"),
+            }
+            for index, row in enumerate(sections.get("workflow", [])[:20], start=1)
+            if row.get("locator") != "not_reported"
+        ]
+    environment_parameters = [
+        row for row in parameter_table
+        if any(token in str(row.get("name") or "").lower() for token in ("seed", "gpu", "cpu", "memory", "python", "cuda", "torch", "tensorflow", "jax", "version", "precision", "thread"))
+    ]
+    dataset_parameters = [
+        row for row in parameter_table
+        if any(token in str(row.get("name") or "").lower() for token in ("dataset", "split", "fold", "train", "valid", "test", "corpus", "benchmark"))
+    ]
+    section_completeness = inventory.get("section_completeness", {})
+    section_requirements = {
+        "workflow": "workflow",
+        "experiment_setup": "experiment_setup",
+        "data_and_splits": "data_and_splits",
+        "baselines_and_metrics": "baselines_and_metrics",
+        "environment_reproducibility": "environment_reproducibility",
+        "limitations_and_validation": "limitations_and_validation",
+    }
+    default_method_source = str((blocks[0] if blocks else {}).get("source_id") or "case")
+    checklist = [
+        {
+            "item": requirement,
+            "status": "pass" if bool(section_completeness.get(name)) else "needs_confirm",
+            "evidence_count": len(sections.get(name, [])),
+            "source_id": default_method_source,
+            "locator": "method_sections." + name,
+        }
+        for name, requirement in section_requirements.items()
+    ]
+    conflicts = inventory.get("conflicts", [])
+    needs_confirm = inventory.get("needs_confirm", [])
+    facts = inventory.get("facts", [])
+
+    def method_evidence_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        normalized = []
+        for row in rows:
+            source_value = str(row.get("source_id") or row.get("source") or default_method_source)
+            normalized.append(
+                {
+                    **row,
+                    "source_id": source_value,
+                    "locator": str(row.get("locator") or "not reported in supplied materials"),
+                }
+            )
+        return normalized
+
+    baseline_rows = method_evidence_rows(sections.get("baselines_and_metrics", []))
+    limitation_rows = method_evidence_rows(sections.get("limitations_and_validation", []))
     fields = {
         "parameter_table": parameter_table,
         "method_steps": method_steps,
+        "method_sections": sections,
+        "section_completeness": section_completeness,
         "environment": environment_parameters,
         "datasets": dataset_parameters,
-        "reproducibility_checklist": [
-            {
-                "item": "commands_recorded",
-                "status": "pass" if commands else "missing",
-                "count": len(commands),
-                **reproducibility_locator,
-            },
-            {
-                "item": "parameters_recorded",
-                "status": "pass" if parameter_table else "missing",
-                "count": len(parameter_table),
-                **reproducibility_locator,
-            },
-        ],
-        "missing_information": missing,
-        "limitations": [
-            "Only values explicitly present in supplied configs, logs, code, or task materials are reported."
-        ],
-        "baselines": [],
+        "baselines": baseline_rows,
+        "metrics": inventory.get("metrics", []),
+        "facts": facts,
+        "conflicts": conflicts,
+        "needs_confirm": needs_confirm,
+        "reproducibility_checklist": checklist,
+        "missing_information": inventory.get("missing_information", []),
+        "limitations": limitation_rows,
         "config_checks": inventory.get("warnings", []),
+        "chapter_markdown": inventory.get("chapter_markdown", ""),
+        "deliverable": inventory.get("chapter_markdown", ""),
     }
+    parameter_md_lines = ["# Parameters", "", "| Name | Value | Unit | Source | Locator | Status |", "|---|---|---|---|---|---|"]
+    parameter_md_lines.extend(
+        f"| {row['name']} | {row['value']} | {row.get('unit') or ''} | {row.get('source_file') or row.get('source_id')} | {row.get('locator') or ''} | {row.get('status')} |"
+        for row in parameter_table
+    )
     artifacts = {
-        "methods.md": methods_text,
+        "methods.md": inventory.get("chapter_markdown", ""),
+        "parameters.md": "\n".join(parameter_md_lines) + "\n",
         "hyperparameters.json": parameter_table,
+        "method-sections.json": sections,
+        "facts.json": facts,
+        "conflicts.json": conflicts,
+        "selfcheck.json": {
+            "section_completeness": section_completeness,
+            "checklist": checklist,
+            "conflicts": conflicts,
+            "needs_confirm": needs_confirm,
+            "unsupported_numeric_values": [],
+        },
         "config-check.json": {
             "files": inventory.get("files", []),
             "warnings": inventory.get("warnings", []),
         },
     }
     return fields, artifacts
-
 
 def tex_escape(text: str) -> str:
     replacements = {
@@ -2000,6 +2284,102 @@ def collect_locator_rows(value: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def quality_gate(
+    profile: str,
+    result: dict[str, Any],
+    document: dict[str, Any],
+    blocks: list[dict[str, Any]],
+    contract: Any,
+) -> dict[str, Any]:
+    """Return an evidence-based completion decision for the runtime result."""
+    sources = len(document.get("inputs", []))
+    warnings = [
+        item
+        for doc in document.get("documents", [])
+        for item in doc.get("warnings", [])
+        if isinstance(item, (str, dict))
+    ]
+    requirements: dict[str, bool] = {}
+    if profile == "parsing":
+        requirements["parsed_content"] = bool(result.get("sections")) or len(blocks) >= 3
+        requirements["page_or_block_structure"] = bool(result.get("page_structure")) or len(blocks) >= 1
+        requirements["traceable_blocks"] = bool(result.get("blocks")) or len(blocks) >= 1
+    elif profile == "translation":
+        rows = result.get("translations") if isinstance(result.get("translations"), list) else []
+        translated = [
+            row for row in rows
+            if isinstance(row, dict)
+            and str(row.get("translation") or "").strip()
+            and str(row.get("translation_status") or "").lower() not in {"untranslated", "pending"}
+        ]
+        requirements["translation_rows"] = bool(rows)
+        requirements["all_rows_translated"] = bool(rows) and len(translated) == len(rows)
+        requirements["glossary_present"] = isinstance(result.get("glossary"), (list, dict))
+    elif profile == "notes":
+        paper_card = result.get("paper_card")
+        requirements["paper_card"] = bool(paper_card) and isinstance(paper_card, dict)
+        requirements["section_or_knowledge_notes"] = bool(
+            result.get("section_notes") or result.get("knowledge_notes")
+        )
+        requirements["evidence_map"] = bool(result.get("evidence_map"))
+    elif profile == "nanopublication":
+        requirements["atomic_assertions"] = bool(result.get("nanopublications"))
+        requirements["quality_checks"] = isinstance(result.get("quality_checks"), (list, dict))
+    elif profile == "graph":
+        requirements["graph_nodes"] = bool(result.get("nodes"))
+        requirements["graph_edges"] = bool(result.get("edges"))
+        queries = result.get("queries")
+        requirements["three_executed_queries"] = isinstance(queries, list) and len(queries) >= 3
+    elif profile == "polish":
+        requirements["revised_text"] = bool(result.get("revised_text")) or bool(result.get("paragraph_revisions"))
+        requirements["edit_log"] = bool(result.get("edit_log"))
+        requirements["protected_content_checks"] = isinstance(result.get("protected_content_checks"), (list, dict))
+    elif profile == "citation":
+        requirements["editable_manuscript"] = bool(result.get("revised_manuscript"))
+        requirements["reference_or_citation_map"] = bool(result.get("references") or result.get("citation_map"))
+        requirements["citation_audit"] = isinstance(result.get("citation_audit"), (list, dict))
+    elif profile == "related":
+        requirements["background_or_related_work"] = bool(result.get("background") or result.get("related_work"))
+        requirements["comparison_or_gap"] = bool(result.get("comparison_matrix") or result.get("research_gap"))
+        requirements["claim_evidence_map"] = bool(result.get("claim_evidence_map") or result.get("evidence_map"))
+    elif profile == "methods":
+        requirements["method_steps"] = bool(result.get("method_steps"))
+        requirements["parameters_environment_or_data"] = bool(
+            result.get("parameter_table") or result.get("environment") or result.get("datasets")
+        )
+        requirements["reproducibility_checks"] = bool(
+            result.get("reproducibility_checklist") or result.get("config_checks")
+        )
+    elif profile == "latex":
+        requirements["editable_sources"] = bool(result.get("source_files"))
+        requirements["real_build"] = bool(result.get("compiled_pdf") or result.get("build_ok"))
+        requirements["build_record"] = bool(result.get("build_commands") or result.get("source_map"))
+    missing = [name for name, passed in requirements.items() if not passed]
+    if sources == 0:
+        state = "unable"
+        reason = "No readable source material was found in the supplied input."
+    elif not blocks:
+        state = "partial"
+        reason = "Source files were found, but no substantive evidence blocks could be extracted."
+    elif missing:
+        state = "partial"
+        reason = "Usable evidence exists; unresolved completion gates: " + ", ".join(missing) + "."
+    else:
+        state = "success"
+        reason = (
+            f"Completed {profile} from {sources} source(s), {len(blocks)} evidence block(s); "
+            "all profile-specific semantic gates passed."
+        )
+    return {
+        "state": state,
+        "reason": reason,
+        "requirements": requirements,
+        "missing": missing,
+        "evidence": {"sources": sources, "blocks": len(blocks), "warnings": len(warnings)},
+        "contract_fields": contract_names(contract),
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -2054,7 +2434,7 @@ def main() -> int:
     elif args.profile == "nanopublication":
         fields, artifacts = profile_nanopublication(document, blocks)
     elif args.profile == "graph":
-        fields, artifacts = profile_graph(document, blocks)
+        fields, artifacts = profile_graph(case_path, document, blocks, work)
     elif args.profile == "polish":
         fields, artifacts = profile_polish(blocks, existing)
     elif args.profile == "citation":
@@ -2062,7 +2442,7 @@ def main() -> int:
     elif args.profile == "related":
         fields, artifacts = profile_related(document, blocks)
     elif args.profile == "methods":
-        fields, artifacts = profile_methods(case_path, document, blocks)
+        fields, artifacts = profile_methods(case_path, document, blocks, work)
     elif args.profile == "latex":
         fields, artifacts = profile_latex(case_path, document, blocks, out)
     else:
@@ -2112,19 +2492,41 @@ def main() -> int:
     result["contract_extras"] = contract_extras
     if not result.get("sources"):
         result["sources"] = sources
-    if args.preserve_status and existing.get("status") in {
-        "success", "partial", "unable", "failed",
-    }:
-        result["status"] = existing["status"]
-    elif args.profile == "latex" and fields.get("compiled_pdf"):
-        result["status"] = "success" if not fields.get("warnings") else "partial"
-    else:
-        result["status"] = "partial"
+    gate = quality_gate(args.profile, result, document, blocks, contract)
+    result["status"] = gate["state"]
+    result["status_reason"] = gate["reason"]
+    result["next_actions"] = [
+        {
+            "action": "complete_missing_gate",
+            "item": item,
+            "instruction": "Perform the task-specific semantic work, then rerun the validator; do not relabel source text as a finished result.",
+        }
+        for item in gate["missing"]
+    ]
+    if gate["state"] == "partial":
+        known_issues = {
+            str(item.get("kind") or item.get("issue") or item.get("item"))
+            for item in result.get("uncertainty", [])
+            if isinstance(item, dict)
+        }
+        for missing_item in gate["missing"]:
+            if missing_item not in known_issues:
+                result.setdefault("uncertainty", []).append(
+                    {
+                        "kind": "quality_gate",
+                        "item": missing_item,
+                        "detail": "The evidence pipeline could not verify this completion requirement.",
+                        "locator": "quality.quality_gate",
+                        "resolution": "Complete the semantic deliverable or inspect the named source artifact.",
+                    }
+                )
     contract_fields = contract_names(contract)
     contract_completeness = []
     for name in contract_fields:
         value = result.get(name)
         is_present = value not in (None, "", [], {})
+        if name in {"uncertainty", "change_records"} and gate["state"] in {"success", "partial"}:
+            is_present = True
         contract_completeness.append(
             {
                 "field": name,
@@ -2132,7 +2534,7 @@ def main() -> int:
                 "value_type": type(value).__name__,
             }
         )
-    result.setdefault("contract_completeness", contract_completeness)
+    result["contract_completeness"] = contract_completeness
 
     locator_rows = collect_locator_rows(fields)
     filled_contract_fields = sum(
@@ -2142,6 +2544,7 @@ def main() -> int:
     if not isinstance(quality, dict):
         quality = {}
         result["quality"] = quality
+    quality["quality_gate"] = gate
     quality.setdefault("declared_contract_fields", len(contract_fields))
     quality.setdefault("filled_contract_fields", filled_contract_fields)
     quality.setdefault("evidence_blocks", len(blocks))

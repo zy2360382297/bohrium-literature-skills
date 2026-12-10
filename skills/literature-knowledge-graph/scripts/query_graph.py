@@ -43,7 +43,16 @@ def run_query(
 ) -> dict[str, Any]:
     query_id = query.get("query_id") or query.get("id")
     kind = query.get("kind")
-    base = {"query_id": query_id, "kind": kind, "query": query}
+    base = {
+        "query_id": query_id,
+        "kind": kind,
+        "query": query,
+        **{
+            key: query[key]
+            for key in ("source_id", "source_ids", "page", "paragraph_id", "block_id", "locator", "quote")
+            if key in query
+        },
+    }
     if kind == "find_nodes":
         found = [node for node in nodes if matches(node, query.get("where", {}))]
         return {

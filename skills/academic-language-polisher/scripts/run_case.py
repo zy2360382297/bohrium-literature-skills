@@ -117,6 +117,7 @@ def main() -> int:
             "--task", str(args.task),
             "--work", str(args.work),
             "--out", str(args.out),
+            "--evidence", str(args.work / "evidence"),
             "--preserve-status",
         ]
         log["steps"].append(run_command(finalize_command, timeout=max(30, args.timeout)))

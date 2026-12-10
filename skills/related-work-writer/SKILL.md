@@ -5,6 +5,19 @@ description: Use when drafting evidence-grounded academic introductions or relat
 
 # Related Work Writer
 
+## Completion protocol (mandatory)
+
+The one-command bootstrap is a safety checkpoint, not the finished answer.
+After it succeeds, continue the task-specific workflow below and inspect
+`result.json`, `quality.quality_gate`, `contract_completeness`, the source
+evidence, and the domain-specific artifacts. Fix every value in
+`quality.missing` before declaring the run complete. Never copy source text into
+a translation field, invent a missing fact, or upgrade `status` manually; the
+bundled finalizer computes the state from evidence and semantic gates. A genuine
+partial result is acceptable, but it must name the exact missing section,
+parameter, source, page, block, build, or verification step. If a requested
+editable binary artifact is produced, retain a real rendered PDF/PNG preview.
+
 ## One-command bootstrap (recommended)
 
 Run the deterministic bootstrap first. It preserves the live output

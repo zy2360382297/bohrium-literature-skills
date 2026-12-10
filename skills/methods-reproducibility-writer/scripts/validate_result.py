@@ -233,7 +233,7 @@ def multiset(pattern: re.Pattern[str], text: str) -> list[str]:
     return sorted(value.replace(" ", "") for value in pattern.findall(text))
 
 
-def validate_translation_rows(rows: Any, errors: list[str]) -> None:
+def validate_translation_rows(rows: Any, errors: list[str], warnings: list[str], allow_incomplete: bool = False) -> None:
     if not isinstance(rows, list) or not rows:
         errors.append("translation_rows_missing_or_empty")
         return
@@ -244,7 +244,7 @@ def validate_translation_rows(rows: Any, errors: list[str]) -> None:
         source = str(row.get("source_text", row.get("source", "")))
         target = str(row.get("translation", row.get("target", "")))
         if not source or not target:
-            errors.append(f"translation_row_incomplete:{index}")
+            (warnings if allow_incomplete else errors).append(f"translation_row_incomplete:{index}")
             continue
         if multiset(NUMBER_RE, source) != multiset(NUMBER_RE, target):
             errors.append(f"numeric_token_mismatch:{index}")
@@ -273,7 +273,7 @@ def validate_profile(profile: str, result: dict[str, Any], errors: list[str], wa
             errors.append("unsourced_evidence_missing:" + ",".join(unsourced))
 
     if profile == "translation":
-        validate_translation_rows(result.get("translations"), errors)
+        validate_translation_rows(result.get("translations"), errors, warnings, allow_incomplete=str(result.get("status") or "") != "success")
         glossary = result.get("glossary")
         if not isinstance(glossary, list) or not glossary:
             warnings.append("translation_glossary_missing_or_empty")

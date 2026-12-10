@@ -5,6 +5,19 @@ description: Use when scientific papers must be translated into complete bilingu
 
 # Evidence-Preserving Translator
 
+## Completion protocol (mandatory)
+
+The one-command bootstrap is a safety checkpoint, not the finished answer.
+After it succeeds, continue the task-specific workflow below and inspect
+`result.json`, `quality.quality_gate`, `contract_completeness`, the source
+evidence, and the domain-specific artifacts. Fix every value in
+`quality.missing` before declaring the run complete. Never copy source text into
+a translation field, invent a missing fact, or upgrade `status` manually; the
+bundled finalizer computes the state from evidence and semantic gates. A genuine
+partial result is acceptable, but it must name the exact missing section,
+parameter, source, page, block, build, or verification step. If a requested
+editable binary artifact is produced, retain a real rendered PDF/PNG preview.
+
 ## One-command bootstrap (recommended)
 
 Run the deterministic bootstrap first. It preserves the live output
@@ -76,11 +89,11 @@ Apply these checks to every translated segment:
 
 | Check | Must remain unchanged |
 |---|---|
-| numbers and units | digits, decimals, `±`, `≥`, `%`, orders of magnitude, units |
+| numbers and units | digits, decimals, `+/-`, `>=`, `%`, orders of magnitude, units |
 | formulas | variables, operators, formula labels, equation numbers |
 | citations | `[1]`, author-year, `\cite{}`, superscript markers and positions |
-| figure/table refs | each `Fig. 3`, `Table 2`, `式(4)` and its target |
-| negation | `not`, `cannot`, `not necessarily`, `并非`, `未必` and their scope |
+| figure/table refs | each `Fig. 3`, `Table 2`, `Eq. (4)` and its target |
+| negation | `not`, `cannot`, `not necessarily`, Chinese negation equivalents, and their scope |
 | conditions/quantifiers | `if`, `unless`, `only when`, `all`, `some`, `most` |
 | causal relation | preserve causation vs correlation vs concession |
 | hedging | never promote `may/suggest/indicate` into `prove/confirm` |
@@ -166,7 +179,7 @@ python3 scripts/validate_result.py --case case.json --result /app/output/result.
 Illustrative bilingual row:
 
 ```json
-{"paragraph_id":"p0003-b0012","page":3,"source_text":"The rate increased by 12%.","translation":"速率提高了 12%。","checks":{"numbers":true,"units":true}}
+{"paragraph_id":"p0003-b0012","page":3,"source_text":"The rate increased by 12%.","translation":"\u901f\u7387\u63d0\u9ad8\u4e86 12%\u3002","checks":{"numbers":true,"units":true}}
 ```
 
 This is a format example, not a formal case answer.
