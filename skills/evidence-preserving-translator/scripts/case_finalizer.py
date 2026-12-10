@@ -18,6 +18,9 @@ from pathlib import Path
 from typing import Any, Iterable
 from xml.sax.saxutils import escape as xml_escape
 
+from audit_translation import apply_audit as apply_translation_audit
+from audit_translation import audit_translation_result
+
 
 TEXT_SUFFIXES = {
     ".txt", ".md", ".rst", ".json", ".jsonl", ".yaml", ".yml", ".toml",
@@ -620,12 +623,24 @@ def profile_translation(
             rows.append(
                 {
                     **locator(block),
+                    "seg_id": f"S{len(rows) + 1:05d}",
+                    "kind": block.get("kind"),
+                    "type": block.get("kind"),
+                    "bbox": block.get("bbox"),
+                    "section_number": (
+                        re.search(r"\d+(?:\.\d+)+", str(block.get("section_title") or "")).group(0)
+                        if re.search(r"\d+(?:\.\d+)+", str(block.get("section_title") or ""))
+                        else None
+                    ),
                     "source_text": text,
                     "translation": "",
                     "translation_status": "untranslated",
                     "protected_tokens": {
                         "numbers": NUMBER_RE.findall(text),
                         "citations": CITATION_RE.findall(text),
+                        "units": re.findall(r"(?<![A-Za-z])(?:kg|mg|g|km|cm|mm|um|nm|mL|uL|L|Pa|kPa|MPa|K|C|Hz|kHz|MHz|GHz|s|ms|min|h|W|kW|V|mV|A|mA|J|kJ|mol|mmol|rpm|%)(?![A-Za-z])", text),
+                        "labels": re.findall(r"\b(?:Fig(?:ure)?|Table|Eq(?:uation)?|Section|Appendix)\s*\(?\d+(?:\.\d+)*[a-z]?\)?", text, re.IGNORECASE),
+                        "formulas": re.findall(r"(?<![\w\u4e00-\u9fff])[A-Za-z]\s*[=<>+\-*/]\s*[A-Za-z0-9_.\-\u2212/+ ]{1,32}", text),
                     },
                     "checks": {
                         "numbers_preserved": None,
@@ -633,7 +648,59 @@ def profile_translation(
                     },
                 }
             )
+    for index, row in enumerate(rows, start=1):
+        row.setdefault("seg_id", f"S{index:05d}")
+        row.setdefault("kind", row.get("type") or "paragraph")
+        row.setdefault("type", row.get("kind"))
+        if "source_text" not in row and row.get("source") is not None:
+            row["source_text"] = row.get("source")
+        if "translation" not in row and row.get("target") is not None:
+            row["translation"] = row.get("target")
+        source = str(row.get("source_text") or "")
+        row.setdefault(
+            "protected_tokens",
+            {
+                "numbers": NUMBER_RE.findall(source),
+                "citations": CITATION_RE.findall(source),
+                "units": re.findall(r"(?<![A-Za-z])(?:kg|mg|g|km|cm|mm|um|nm|mL|uL|L|Pa|kPa|MPa|K|C|Hz|kHz|MHz|GHz|s|ms|min|h|W|kW|V|mV|A|mA|J|kJ|mol|mmol|rpm|%)(?![A-Za-z])", source),
+                "labels": re.findall(r"\b(?:Fig(?:ure)?|Table|Eq(?:uation)?|Section|Appendix)\s*\(?\d+(?:\.\d+)*[a-z]?\)?", source, re.IGNORECASE),
+                "formulas": re.findall(r"(?<![\w\u4e00-\u9fff])[A-Za-z]\s*[=<>+\-*/]\s*[A-Za-z0-9_.\-\u2212/+ ]{1,32}", source),
+            },
+        )
     glossary = glossary_rows(blocks)
+    existing_glossary = existing.get("glossary")
+    if isinstance(existing_glossary, list):
+        merged: dict[str, dict[str, Any]] = {
+            str(row.get("source") or row.get("source_term") or "").lower(): row
+            for row in existing_glossary
+            if isinstance(row, dict)
+            and (row.get("source") or row.get("source_term"))
+            and (row.get("target") or row.get("target_term"))
+        }
+        for row in glossary:
+            merged.setdefault(str(row.get("source_term") or "").lower(), row)
+        glossary = list(merged.values())
+    provisional = {**existing, "translations": rows, "glossary": glossary}
+    provisional_audit = audit_translation_result(provisional)
+    known_glossary = {
+        str(row.get("source") or row.get("source_term") or "").lower()
+        for row in glossary if isinstance(row, dict)
+    }
+    for candidate in provisional_audit.get("glossary_candidates", [])[:40]:
+        source_term = str(candidate.get("source") or "").strip()
+        if source_term and source_term.lower() not in known_glossary:
+            glossary.append(
+                {
+                    "source": source_term,
+                    "source_term": source_term,
+                    "target": "",
+                    "target_term": "",
+                    "locked": False,
+                    "count": candidate.get("count"),
+                    "quote": candidate.get("example"),
+                    "status": "candidate_needs_translation",
+                }
+            )
     for index, row in enumerate(rows):
         section = str(row.get("section_title") or "").lower()
         priority = (
@@ -681,14 +748,23 @@ def profile_translation(
             ]
         ),
     }
+    audit_target = {**existing, **fields}
+    applied_audit = apply_translation_audit(audit_target)
+    fields["translation_audit"] = applied_audit
+    fields["review_queue"] = applied_audit.get("review_queue", [])[:500]
+    fields["quality_checks"] = [applied_audit.get("summary", {})]
     bilingual = [
         {
+            "seg_id": row.get("seg_id"),
             "paragraph_id": row.get("paragraph_id"),
             "source_id": row.get("source_id"),
             "page": row.get("page"),
             "block_id": row.get("block_id"),
+            "bbox": row.get("bbox"),
             "source_text": row.get("source_text"),
             "translation": row.get("translation"),
+            "check_status": row.get("check_status"),
+            "verification": row.get("verification"),
         }
         for row in rows
     ]
@@ -727,6 +803,19 @@ def profile_translation(
             "pending_batches": sum(1 for row in batches if row["status"] != "complete"),
         },
         "glossary.csv": glossary,
+        "bilingual.md": (
+            "# Bilingual translation\n\n| Seg | Page | Source | Target | Check |\n|---|---|---|---|---|\n"
+            + "\n".join(
+                f"| {row.get('seg_id')} | {row.get('page') or ''} | "
+                f"{str(row.get('source_text') or '').replace('|', '\\|')} | "
+                f"{str(row.get('translation') or '').replace('|', '\\|')} | "
+                f"{row.get('check_status') or 'pending'} |"
+                for row in rows
+            )
+            + "\n"
+        ),
+        "translation-audit.json": applied_audit,
+        "review-queue.jsonl": applied_audit.get("review_queue", []),
         "translation.md": "\n\n".join(
             f"## {row.get('paragraph_id') or row.get('block_id') or 'segment'}\n\n"
             f"**Source:** {row.get('source_text')}\n\n"
@@ -2305,16 +2394,9 @@ def quality_gate(
         requirements["page_or_block_structure"] = bool(result.get("page_structure")) or len(blocks) >= 1
         requirements["traceable_blocks"] = bool(result.get("blocks")) or len(blocks) >= 1
     elif profile == "translation":
-        rows = result.get("translations") if isinstance(result.get("translations"), list) else []
-        translated = [
-            row for row in rows
-            if isinstance(row, dict)
-            and str(row.get("translation") or "").strip()
-            and str(row.get("translation_status") or "").lower() not in {"untranslated", "pending"}
-        ]
-        requirements["translation_rows"] = bool(rows)
-        requirements["all_rows_translated"] = bool(rows) and len(translated) == len(rows)
-        requirements["glossary_present"] = isinstance(result.get("glossary"), (list, dict))
+        translation_audit = apply_translation_audit(result)
+        requirements.update(translation_audit["requirements"])
+        requirements["audit_state_success"] = translation_audit["state"] == "success"
     elif profile == "notes":
         paper_card = result.get("paper_card")
         requirements["paper_card"] = bool(paper_card) and isinstance(paper_card, dict)

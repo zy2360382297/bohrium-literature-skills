@@ -18,6 +18,9 @@ from pathlib import Path
 from typing import Any, Iterable
 from xml.sax.saxutils import escape as xml_escape
 
+from audit_notes import apply_audit as apply_notes_audit
+from notes_builder import build_notes_profile
+
 
 TEXT_SUFFIXES = {
     ".txt", ".md", ".rst", ".json", ".jsonl", ".yaml", ".yml", ".toml",
@@ -867,6 +870,9 @@ def profile_notes(
         "paper-card.json": fields["paper_card"],
         "section-notes.json": fields["section_notes"],
     }
+    enhanced_fields, enhanced_artifacts = build_notes_profile(document, blocks)
+    fields.update(enhanced_fields)
+    artifacts.update(enhanced_artifacts)
     return fields, artifacts
 
 

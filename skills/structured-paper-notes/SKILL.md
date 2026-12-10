@@ -170,3 +170,15 @@ After drafting the paper card, section notes, and evidence map, run
 `case_finalizer.py --profile notes --skip-extract --preserve-status`. This
 additive pass fills only missing locator-bearing fields and artifacts, then run
 the notes validator.
+
+Use the deterministic gates from the Skill directory:
+
+```bash
+python3 scripts/case_finalizer.py --profile notes --case /input/case.json --task /input/task.md --work /app/work --out /app/output --skip-extract --preserve-status
+python3 scripts/audit_notes.py --result /app/output/result.json --blocks /app/work/evidence/blocks.jsonl --report /app/output/notes-audit.json --write-result
+python3 scripts/validate_result.py --case /input/case.json --result /app/output/result.json --skill-root . --profile notes --report /app/output/validation.json
+```
+
+Treat an unresolved quote, page/block mismatch, section-order violation,
+missing card field, or evidence-link ratio below 0.90 as a blocking error.
+Keep `not_reported` and `cannot_determine` explicit instead of inventing text.

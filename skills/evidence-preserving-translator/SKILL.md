@@ -190,3 +190,14 @@ After completing semantic translation, run `case_finalizer.py --profile
 translation --skip-extract --preserve-status`. This additive pass fills only
 missing contract fields and artifacts without replacing translated rows or an
 Agent-confirmed status. Then run the translation validator.
+
+Run the two deterministic gates from the Skill directory:
+
+```bash
+python3 scripts/audit_translation.py --result /app/output/result.json --report /app/output/translation-audit.json --write-result
+python3 scripts/validate_result.py --case /input/case.json --result /app/output/result.json --skill-root . --profile translation --report /app/output/validation.json
+```
+
+Fix every hard token, glossary, locator, omission, or untranslated-row error
+before claiming success. Preserve `review_queue.jsonl` for warnings that need
+human review.

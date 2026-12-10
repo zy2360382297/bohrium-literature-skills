@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from audit_notes import audit_notes_result
+
 
 SECRET_RE = re.compile(
     r"\b(?:asp_[A-Za-z0-9]{12,}|gh[pousr]_[A-Za-z0-9_]{20,}|"
@@ -280,6 +282,14 @@ def validate_profile(profile: str, result: dict[str, Any], errors: list[str], wa
     elif profile == "notes":
         if not isinstance(result.get("section_notes"), list) or not result.get("section_notes"):
             errors.append("notes_section_notes_missing_or_empty")
+        audit = audit_notes_result(result)
+        summary = audit.get("summary", {})
+        if summary.get("unresolved_anchors", 0):
+            errors.append(f"notes_unresolved_anchors:{summary['unresolved_anchors']}")
+        if summary.get("evidence_link_coverage", 0) < 0.90:
+            warnings.append("notes_evidence_link_coverage_below_0_90")
+        if result.get("status") == "success" and audit.get("state") != "success":
+            errors.append("notes_success_status_disagrees_with_audit:" + ",".join(audit.get("missing", [])))
     elif profile == "graph":
         queries = result.get("queries")
         if not isinstance(queries, list) or len(queries) < 3:

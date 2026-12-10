@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from audit_translation import audit_translation_result
+
 
 SECRET_RE = re.compile(
     r"\b(?:asp_[A-Za-z0-9]{12,}|gh[pousr]_[A-Za-z0-9_]{20,}|"
@@ -277,6 +279,16 @@ def validate_profile(profile: str, result: dict[str, Any], errors: list[str], wa
         glossary = result.get("glossary")
         if not isinstance(glossary, list) or not glossary:
             warnings.append("translation_glossary_missing_or_empty")
+        audit = audit_translation_result(result)
+        summary = audit.get("summary", {})
+        if summary.get("rows_with_errors", 0):
+            errors.append(f"translation_hard_audit_errors:{summary['rows_with_errors']}")
+        if summary.get("locator_ratio", 0) < 1:
+            errors.append("translation_locator_coverage_below_1")
+        if summary.get("glossary_conflicts"):
+            errors.append("translation_glossary_conflicts")
+        if result.get("status") == "success" and audit.get("state") != "success":
+            errors.append("translation_success_status_disagrees_with_audit:" + ",".join(audit.get("missing", [])))
     elif profile == "notes":
         if not isinstance(result.get("section_notes"), list) or not result.get("section_notes"):
             errors.append("notes_section_notes_missing_or_empty")
